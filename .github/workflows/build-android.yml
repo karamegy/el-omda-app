@@ -30,12 +30,12 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          # 1. Copy google-services.json from repo root into app/
+          # 1. Copy google-services.json into app/
           if [ -f "google-services.json" ]; then
             cp google-services.json app/google-services.json
           fi
 
-          # 2. Decode Keystore Secret into app/signing.keystore
+          # 2. Decode Keystore into app/signing.keystore
           KEYSTORE_DATA="${{ secrets.ANDROID_KEYSTORE_BASE64 }}"
           if [ -z "$KEYSTORE_DATA" ]; then
             KEYSTORE_DATA="${{ secrets.ANDROID_KEYSTORE }}"
@@ -44,34 +44,28 @@ jobs:
             echo "$KEYSTORE_DATA" | base64 --decode > app/signing.keystore
             PASS="${KEYSTORE_PASSWORD:-SEXQAYbxVVf1}"
             ALIAS="${KEY_ALIAS:-my-key-alias}"
-            echo "=================== CERTIFICATE FINGERPRINTS ==================="
-            keytool -list -v -keystore app/signing.keystore -storepass "$PASS" -alias "$ALIAS" || keytool -list -v -keystore app/signing.keystore -storepass "$PASS"
-            echo "================================================================"
-          else
-            echo "Warning: No keystore secret found; building unsigned release."
+            keytool -list -v -keystore app/signing.keystore -storepass "$PASS" -alias "$ALIAS" || keytool -list -v -keystore app/signing.keystore -storepass "$PASS" || true
           fi
 
-          # 3. Generate Android mipmap launcher icons automatically from icon1-512.png
+          # 3. Generate launcher icons from icon1-512.png without external Python deps
           if [ -f "icon1-512.png" ]; then
-            python3 - << 'PYEOF'
-          import os
-          from PIL import Image
-          src = Image.open("icon1-512.png").convert("RGBA")
-          sizes = {
-              "mipmap-mdpi": 48,
-              "mipmap-hdpi": 72,
-              "mipmap-xhdpi": 96,
-              "mipmap-xxhdpi": 144,
-              "mipmap-xxxhdpi": 192
-          }
-          for folder, px in sizes.items():
-              out_dir = os.path.join("app/src/main/res", folder)
-              os.makedirs(out_dir, exist_ok=True)
-              resized = src.resize((px, px), Image.LANCZOS)
-              resized.save(os.path.join(out_dir, "ic_launcher.png"))
-              resized.save(os.path.join(out_dir, "ic_launcher_round.png"))
-          print("Launcher icons generated successfully from icon1-512.png")
-          PYEOF
+            if command -v convert >/dev/null 2>&1; then
+              for pair in "mipmap-mdpi:48" "mipmap-hdpi:72" "mipmap-xhdpi:96" "mipmap-xxhdpi:144" "mipmap-xxxhdpi:192"; do
+                folder="${pair%%:*}"
+                px="${pair##*:}"
+                mkdir -p "app/src/main/res/$folder"
+                convert icon1-512.png -resize "${px}x${px}" "app/src/main/res/$folder/ic_launcher.png"
+                cp "app/src/main/res/$folder/ic_launcher.png" "app/src/main/res/$folder/ic_launcher_round.png"
+              done
+              rm -rf app/src/main/res/mipmap-anydpi-v26
+              echo "Launcher icons generated via ImageMagick"
+            else
+              mkdir -p app/src/main/res/mipmap-xxxhdpi
+              cp icon1-512.png app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+              cp icon1-512.png app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png
+              rm -rf app/src/main/res/mipmap-anydpi-v26
+              echo "Launcher icon copied directly"
+            fi
           fi
 
       - name: Build Signed Release APK & AAB
