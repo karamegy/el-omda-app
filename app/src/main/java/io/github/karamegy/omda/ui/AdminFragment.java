@@ -668,7 +668,7 @@ public class AdminFragment extends Fragment {
                     topLine.setGravity(android.view.Gravity.CENTER_VERTICAL);
 
                     android.widget.TextView tvUser = new android.widget.TextView(c2);
-                    tvUser.setText(phone.isEmpty() ? email : (email + "\n" + phone));
+                    tvUser.setText(phone.isEmpty() ? email : (email + "\n\u200E" + phone + "\u200E"));
                     tvUser.setTextSize(14);
                     tvUser.setTypeface(null, android.graphics.Typeface.BOLD);
                     tvUser.setTextColor(android.graphics.Color.parseColor("#122018"));
@@ -751,7 +751,7 @@ public class AdminFragment extends Fragment {
         btnBack.setOnClickListener(v -> renderAdminChatInbox(container));
 
         android.widget.TextView tvPeer = new android.widget.TextView(ctx);
-        tvPeer.setText(phone.isEmpty() ? email : (email + "\n" + phone));
+        tvPeer.setText(phone.isEmpty() ? email : (email + "\n\u200E" + phone + "\u200E"));
         tvPeer.setTextSize(13);
         tvPeer.setTypeface(null, android.graphics.Typeface.BOLD);
         tvPeer.setTextColor(android.graphics.Color.WHITE);
@@ -771,17 +771,23 @@ public class AdminFragment extends Fragment {
         topBar.addView(btnReload);
         container.addView(topBar);
 
-        // Messages Container (Soft Light Mint Chat Area)
+        android.widget.ScrollView chatScroll = new android.widget.ScrollView(ctx);
+        chatScroll.setFillViewport(true);
+        chatScroll.setBackground(chatBoxBg(ctx, android.graphics.Color.parseColor("#EBF1ED"), android.graphics.Color.parseColor("#D5E0D9"), 14, 1));
+        int sh = Math.max(chatDp(ctx, 260), Math.min(chatDp(ctx, 390), Math.round(ctx.getResources().getDisplayMetrics().heightPixels * 0.43f)));
+        LinearLayout.LayoutParams msgBoxLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, sh);
+        msgBoxLp.setMargins(0, 0, 0, chatDp(ctx, 8));
+        chatScroll.setLayoutParams(msgBoxLp);
+        chatScroll.setOnTouchListener((v, ev) -> {
+            boolean cs = v.canScrollVertically(-1) || v.canScrollVertically(1);
+            if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(cs && ev.getActionMasked() != android.view.MotionEvent.ACTION_UP && ev.getActionMasked() != android.view.MotionEvent.ACTION_CANCEL);
+            return false;
+        });
         LinearLayout msgsBox = new LinearLayout(ctx);
         msgsBox.setOrientation(LinearLayout.VERTICAL);
-        msgsBox.setPadding(chatDp(ctx, 10), chatDp(ctx, 12), chatDp(ctx, 10), chatDp(ctx, 12));
-        msgsBox.setMinimumHeight(chatDp(ctx, 260));
-        msgsBox.setBackground(chatBoxBg(ctx, android.graphics.Color.parseColor("#EBF1ED"), android.graphics.Color.parseColor("#D5E0D9"), 14, 1));
-        LinearLayout.LayoutParams msgBoxLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        msgBoxLp.setMargins(0, 0, 0, chatDp(ctx, 10));
-        msgsBox.setLayoutParams(msgBoxLp);
-        container.addView(msgsBox);
+        msgsBox.setPadding(chatDp(ctx, 10), chatDp(ctx, 10), chatDp(ctx, 10), chatDp(ctx, 10));
+        chatScroll.addView(msgsBox);
+        container.addView(chatScroll);
 
         android.widget.TextView tvLoading = new android.widget.TextView(ctx);
         tvLoading.setText("جاري تحميل الرسائل...");
@@ -843,7 +849,26 @@ public class AdminFragment extends Fragment {
                 });
 
                 android.content.Context c2 = requireContext();
-                for (DocumentSnapshot m : list) {
+                final int[] lim = {12};
+                final Runnable[] draw = new Runnable[1];
+                draw[0] = () -> {
+                    msgsBox.removeAllViews();
+                    int st = Math.max(0, list.size() - lim[0]);
+                    if (st > 0) {
+                        android.widget.TextView bo = new android.widget.TextView(c2);
+                        bo.setText("↑ عرض الرسائل الأقدم (" + st + ")");
+                        bo.setTextSize(12); bo.setTypeface(null, android.graphics.Typeface.BOLD);
+                        bo.setTextColor(android.graphics.Color.parseColor("#14422C"));
+                        bo.setPadding(chatDp(c2, 12), chatDp(c2, 6), chatDp(c2, 12), chatDp(c2, 6));
+                        bo.setBackground(chatBoxBg(c2, android.graphics.Color.WHITE, android.graphics.Color.parseColor("#C99A2E"), 14, 1));
+                        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                        olp.gravity = android.view.Gravity.CENTER_HORIZONTAL; olp.bottomMargin = chatDp(c2, 8);
+                        bo.setLayoutParams(olp);
+                        bo.setOnClickListener(v -> { lim[0] += 15; draw[0].run(); });
+                        msgsBox.addView(bo);
+                    }
+                    for (int i = st; i < list.size(); i++) {
+                        DocumentSnapshot m = list.get(i);
                     String sender = FirebaseRepo.str(m.get("sender"), "client");
                     String body = FirebaseRepo.str(m.get("message"), "");
                     String dt = FirebaseRepo.str(m.get("date"), "");
@@ -897,9 +922,12 @@ public class AdminFragment extends Fragment {
                     else blp.setMarginStart(chatDp(c2, 42));
                     bubble.setLayoutParams(blp);
 
-                    row.addView(bubble);
-                    msgsBox.addView(row);
-                }
+                        row.addView(bubble);
+                        msgsBox.addView(row);
+                    }
+                    if (lim[0] == 12) chatScroll.post(() -> chatScroll.fullScroll(android.view.View.FOCUS_DOWN));
+                };
+                draw[0].run();
             })
             .addOnFailureListener(err -> {
                 if (!isAdded()) return;
