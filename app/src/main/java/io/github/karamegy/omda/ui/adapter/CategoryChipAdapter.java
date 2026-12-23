@@ -52,7 +52,7 @@ public class CategoryChipAdapter extends RecyclerView.Adapter<CategoryChipAdapte
         boolean active = c.id.equals(selectedId);
         holder.tv.setText(c.displayName(I18n.isEn()));
         holder.tv.setBackgroundResource(active ? R.drawable.bg_chip_active : R.drawable.bg_chip_inactive);
-        holder.tv.setTextColor(ContextCompat.getColor(holder.tv.getContext(), active ? R.color.royal_gold : R.color.text_primary));
+        holder.tv.setTextColor(ContextCompat.getColor(holder.tv.getContext(), active ? R.color.royal_gold_bright : R.color.text_primary));
         holder.tv.setOnClickListener(v -> {
             selectedId = c.id;
             notifyDataSetChanged();

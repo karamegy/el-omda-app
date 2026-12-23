@@ -566,43 +566,385 @@ public class AdminFragment extends Fragment {
         });
     }
 
-    // 8. Admin Live Chat Threads
-    private void renderChatsAdmin() {
-        LinearLayout listBox = new LinearLayout(requireContext());
-        listBox.setOrientation(LinearLayout.VERTICAL);
-        root.addView(listBox);
+    // 8. Admin Live Chat Threads (WhatsApp-Style Inbox + Conversation Bubbles)
+    private int chatDp(android.content.Context ctx, int v) {
+        return Math.round(v * ctx.getResources().getDisplayMetrics().density);
+    }
 
-        FirebaseRepo.db().collection("chat_threads").limit(50).get().addOnSuccessListener(snap -> {
-            if (!isAdded()) return;
-            if (snap.isEmpty()) listBox.addView(UiKit.subtext(requireContext(), "لا توجد محادثات عملاء حالياً."));
-            for (DocumentSnapshot d : snap.getDocuments()) {
-                String email = FirebaseRepo.str(d.get("userEmail"), d.getId());
-                String lastMsg = FirebaseRepo.str(d.get("lastMsg"), "");
-                String phone = FirebaseRepo.str(d.get("userPhone"), "");
-                LinearLayout c = UiKit.card(requireContext());
-                c.addView(UiKit.label(requireContext(), email + (phone.isEmpty() ? "" : " (" + phone + ")")));
-                c.addView(UiKit.subtext(requireContext(), lastMsg));
-                EditText etReply = UiKit.textInput(requireContext(), "اكتب رد الإدارة للعميل...");
-                Button bReply = UiKit.goldButton(requireContext(), "إرسال الرد");
-                bReply.setOnClickListener(v -> {
-                    String txt = etReply.getText().toString().trim();
-                    if (txt.isEmpty()) return;
-                    String nowIso = FirebaseRepo.nowIso();
-                    String tStr = FirebaseRepo.nowTime();
-                    Map<String, Object> msg = new HashMap<>();
-                    msg.put("userEmail", email); msg.put("userPhone", phone); msg.put("sender", "admin");
-                    msg.put("message", txt); msg.put("timestamp", nowIso); msg.put("createdAt", nowIso); msg.put("date", tStr);
-                    Map<String, Object> th = new HashMap<>();
-                    th.put("lastMsg", txt); th.put("lastSender", "admin"); th.put("lastDateLabel", tStr); th.put("updatedAt", nowIso); th.put("unreadAdmin", false);
-                    FirebaseRepo.db().collection("chats").add(msg);
-                    FirebaseRepo.db().collection("chat_threads").document(email).set(th, SetOptions.merge()).addOnSuccessListener(x -> {
-                        UiKit.toast(getContext(), "تم إرسال الرد!");
-                        renderCurrentTab();
-                    });
+    private android.graphics.drawable.GradientDrawable chatBoxBg(android.content.Context ctx, int fill, int stroke, int radiusDp, int strokeDp) {
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setColor(fill);
+        g.setCornerRadius(chatDp(ctx, radiusDp));
+        if (strokeDp > 0) g.setStroke(chatDp(ctx, strokeDp), stroke);
+        return g;
+    }
+
+    private void renderChatsAdmin() {
+        android.content.Context ctx = requireContext();
+        LinearLayout container = new LinearLayout(ctx);
+        container.setOrientation(LinearLayout.VERTICAL);
+        root.addView(container);
+        renderAdminChatInbox(container);
+    }
+
+    private void renderAdminChatInbox(LinearLayout container) {
+        if (!isAdded()) return;
+        android.content.Context ctx = requireContext();
+        container.removeAllViews();
+
+        LinearLayout header = new LinearLayout(ctx);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        header.setPadding(chatDp(ctx, 4), chatDp(ctx, 4), chatDp(ctx, 4), chatDp(ctx, 10));
+
+        android.widget.TextView tvTitle = new android.widget.TextView(ctx);
+        tvTitle.setText("💬 محادثات العملاء");
+        tvTitle.setTextSize(17);
+        tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+        tvTitle.setTextColor(android.graphics.Color.parseColor("#14422C"));
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        tvTitle.setLayoutParams(tp);
+
+        android.widget.TextView btnRef = new android.widget.TextView(ctx);
+        btnRef.setText("تحديث ↻");
+        btnRef.setTextSize(13);
+        btnRef.setTypeface(null, android.graphics.Typeface.BOLD);
+        btnRef.setTextColor(android.graphics.Color.parseColor("#14422C"));
+        btnRef.setPadding(chatDp(ctx, 12), chatDp(ctx, 6), chatDp(ctx, 12), chatDp(ctx, 6));
+        btnRef.setBackground(chatBoxBg(ctx, android.graphics.Color.WHITE, android.graphics.Color.parseColor("#C99A2E"), 18, 1));
+        btnRef.setOnClickListener(v -> renderAdminChatInbox(container));
+
+        header.addView(tvTitle);
+        header.addView(btnRef);
+        container.addView(header);
+
+        android.widget.TextView tvLoad = new android.widget.TextView(ctx);
+        tvLoad.setText("جاري تحميل المحادثات...");
+        tvLoad.setTextColor(android.graphics.Color.parseColor("#74877D"));
+        tvLoad.setPadding(chatDp(ctx, 8), chatDp(ctx, 12), chatDp(ctx, 8), chatDp(ctx, 12));
+        container.addView(tvLoad);
+
+        FirebaseRepo.db().collection("chat_threads").limit(50).get()
+            .addOnSuccessListener(snap -> {
+                if (!isAdded()) return;
+                container.removeView(tvLoad);
+                if (snap.isEmpty()) {
+                    container.addView(UiKit.subtext(requireContext(), "لا توجد محادثات عملاء حالياً."));
+                    return;
+                }
+                java.util.List<DocumentSnapshot> docs = new java.util.ArrayList<>(snap.getDocuments());
+                java.util.Collections.sort(docs, (a, b) -> {
+                    String ta = FirebaseRepo.str(a.get("updatedAt"), "");
+                    String tb = FirebaseRepo.str(b.get("updatedAt"), "");
+                    return tb.compareTo(ta);
                 });
-                c.addView(etReply); c.addView(bReply);
-                listBox.addView(c);
-            }
+
+                android.content.Context c2 = requireContext();
+                for (DocumentSnapshot d : docs) {
+                    String email = FirebaseRepo.str(d.get("userEmail"), d.getId());
+                    String phone = FirebaseRepo.str(d.get("userPhone"), "");
+                    String lastMsg = FirebaseRepo.str(d.get("lastMsg"), "");
+                    String lastSender = FirebaseRepo.str(d.get("lastSender"), "");
+                    String dateLabel = FirebaseRepo.str(d.get("lastDateLabel"), "");
+                    boolean unread = Boolean.TRUE.equals(d.get("unreadAdmin"));
+
+                    LinearLayout rowCard = new LinearLayout(c2);
+                    rowCard.setOrientation(LinearLayout.VERTICAL);
+                    rowCard.setPadding(chatDp(c2, 14), chatDp(c2, 12), chatDp(c2, 14), chatDp(c2, 12));
+                    rowCard.setBackground(chatBoxBg(
+                        c2,
+                        android.graphics.Color.WHITE,
+                        android.graphics.Color.parseColor(unread ? "#C99A2E" : "#D5E0D9"),
+                        14,
+                        unread ? 2 : 1
+                    ));
+                    LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    cardLp.setMargins(0, 0, 0, chatDp(c2, 10));
+                    rowCard.setLayoutParams(cardLp);
+
+                    LinearLayout topLine = new LinearLayout(c2);
+                    topLine.setOrientation(LinearLayout.HORIZONTAL);
+                    topLine.setGravity(android.view.Gravity.CENTER_VERTICAL);
+
+                    android.widget.TextView tvUser = new android.widget.TextView(c2);
+                    tvUser.setText(phone.isEmpty() ? email : (email + "\n" + phone));
+                    tvUser.setTextSize(14);
+                    tvUser.setTypeface(null, android.graphics.Typeface.BOLD);
+                    tvUser.setTextColor(android.graphics.Color.parseColor("#122018"));
+                    tvUser.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                    topLine.addView(tvUser);
+
+                    if (unread) {
+                        android.widget.TextView badge = new android.widget.TextView(c2);
+                        badge.setText("جديد");
+                        badge.setTextSize(11);
+                        badge.setTypeface(null, android.graphics.Typeface.BOLD);
+                        badge.setTextColor(android.graphics.Color.WHITE);
+                        badge.setPadding(chatDp(c2, 8), chatDp(c2, 3), chatDp(c2, 8), chatDp(c2, 3));
+                        badge.setBackground(chatBoxBg(c2, android.graphics.Color.parseColor("#16A34A"), 0, 12, 0));
+                        topLine.addView(badge);
+                    } else if (!dateLabel.isEmpty()) {
+                        android.widget.TextView tvTime = new android.widget.TextView(c2);
+                        tvTime.setText(dateLabel);
+                        tvTime.setTextSize(11);
+                        tvTime.setTextColor(android.graphics.Color.parseColor("#74877D"));
+                        topLine.addView(tvTime);
+                    }
+                    rowCard.addView(topLine);
+
+                    android.widget.TextView tvPreview = new android.widget.TextView(c2);
+                    String prefix = "admin".equalsIgnoreCase(lastSender) ? "الإدارة: " : "العميل: ";
+                    tvPreview.setText(lastMsg.isEmpty() ? "اضغط لفتح المحادثة" : (prefix + lastMsg));
+                    tvPreview.setTextSize(13);
+                    tvPreview.setMaxLines(2);
+                    tvPreview.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    tvPreview.setTextColor(android.graphics.Color.parseColor("#4A5D53"));
+                    tvPreview.setPadding(0, chatDp(c2, 6), 0, chatDp(c2, 4));
+                    rowCard.addView(tvPreview);
+
+                    android.widget.TextView tvOpen = new android.widget.TextView(c2);
+                    tvOpen.setText("فتح المحادثة والرد ←");
+                    tvOpen.setTextSize(12);
+                    tvOpen.setTypeface(null, android.graphics.Typeface.BOLD);
+                    tvOpen.setTextColor(android.graphics.Color.parseColor("#14422C"));
+                    rowCard.addView(tvOpen);
+
+                    rowCard.setOnClickListener(v -> openAdminChatThread(container, email, phone));
+                    container.addView(rowCard);
+                }
+            })
+            .addOnFailureListener(err -> {
+                if (!isAdded()) return;
+                tvLoad.setText("تعذر تحميل المحادثات: " + err.getMessage());
+            });
+    }
+
+    private void openAdminChatThread(LinearLayout container, String email, String phone) {
+        if (!isAdded()) return;
+        android.content.Context ctx = requireContext();
+        container.removeAllViews();
+
+        // Mark as read silently
+        Map<String, Object> readMap = new HashMap<>();
+        readMap.put("unreadAdmin", false);
+        FirebaseRepo.db().collection("chat_threads").document(email).set(readMap, SetOptions.merge());
+
+        // Top Conversation Header (Royal Emerald)
+        LinearLayout topBar = new LinearLayout(ctx);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        topBar.setPadding(chatDp(ctx, 12), chatDp(ctx, 10), chatDp(ctx, 12), chatDp(ctx, 10));
+        topBar.setBackground(chatBoxBg(ctx, android.graphics.Color.parseColor("#14422C"), android.graphics.Color.parseColor("#C99A2E"), 14, 1));
+        LinearLayout.LayoutParams topLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        topLp.setMargins(0, 0, 0, chatDp(ctx, 10));
+        topBar.setLayoutParams(topLp);
+
+        android.widget.TextView btnBack = new android.widget.TextView(ctx);
+        btnBack.setText("→ رجوع");
+        btnBack.setTextSize(13);
+        btnBack.setTypeface(null, android.graphics.Typeface.BOLD);
+        btnBack.setTextColor(android.graphics.Color.parseColor("#F2D26B"));
+        btnBack.setPadding(chatDp(ctx, 10), chatDp(ctx, 6), chatDp(ctx, 10), chatDp(ctx, 6));
+        btnBack.setBackground(chatBoxBg(ctx, android.graphics.Color.parseColor("#0C291B"), android.graphics.Color.parseColor("#C99A2E"), 10, 1));
+        btnBack.setOnClickListener(v -> renderAdminChatInbox(container));
+
+        android.widget.TextView tvPeer = new android.widget.TextView(ctx);
+        tvPeer.setText(phone.isEmpty() ? email : (email + "\n" + phone));
+        tvPeer.setTextSize(13);
+        tvPeer.setTypeface(null, android.graphics.Typeface.BOLD);
+        tvPeer.setTextColor(android.graphics.Color.WHITE);
+        tvPeer.setPadding(chatDp(ctx, 10), 0, chatDp(ctx, 10), 0);
+        tvPeer.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        android.widget.TextView btnReload = new android.widget.TextView(ctx);
+        btnReload.setText("↻");
+        btnReload.setTextSize(16);
+        btnReload.setTypeface(null, android.graphics.Typeface.BOLD);
+        btnReload.setTextColor(android.graphics.Color.parseColor("#F2D26B"));
+        btnReload.setPadding(chatDp(ctx, 10), chatDp(ctx, 4), chatDp(ctx, 10), chatDp(ctx, 4));
+        btnReload.setOnClickListener(v -> openAdminChatThread(container, email, phone));
+
+        topBar.addView(btnBack);
+        topBar.addView(tvPeer);
+        topBar.addView(btnReload);
+        container.addView(topBar);
+
+        // Messages Container (Soft Light Mint Chat Area)
+        LinearLayout msgsBox = new LinearLayout(ctx);
+        msgsBox.setOrientation(LinearLayout.VERTICAL);
+        msgsBox.setPadding(chatDp(ctx, 10), chatDp(ctx, 12), chatDp(ctx, 10), chatDp(ctx, 12));
+        msgsBox.setMinimumHeight(chatDp(ctx, 260));
+        msgsBox.setBackground(chatBoxBg(ctx, android.graphics.Color.parseColor("#EBF1ED"), android.graphics.Color.parseColor("#D5E0D9"), 14, 1));
+        LinearLayout.LayoutParams msgBoxLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        msgBoxLp.setMargins(0, 0, 0, chatDp(ctx, 10));
+        msgsBox.setLayoutParams(msgBoxLp);
+        container.addView(msgsBox);
+
+        android.widget.TextView tvLoading = new android.widget.TextView(ctx);
+        tvLoading.setText("جاري تحميل الرسائل...");
+        tvLoading.setTextColor(android.graphics.Color.parseColor("#74877D"));
+        tvLoading.setGravity(android.view.Gravity.CENTER);
+        msgsBox.addView(tvLoading);
+
+        // Horizontal Reply Composer Bar
+        LinearLayout composer = new LinearLayout(ctx);
+        composer.setOrientation(LinearLayout.HORIZONTAL);
+        composer.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        composer.setPadding(chatDp(ctx, 8), chatDp(ctx, 8), chatDp(ctx, 8), chatDp(ctx, 8));
+        composer.setBackground(chatBoxBg(ctx, android.graphics.Color.WHITE, android.graphics.Color.parseColor("#C99A2E"), 14, 1));
+
+        EditText etReply = new EditText(ctx);
+        etReply.setHint("اكتب رد الإدارة للعميل...");
+        etReply.setTextColor(android.graphics.Color.parseColor("#122018"));
+        etReply.setHintTextColor(android.graphics.Color.parseColor("#74877D"));
+        etReply.setTextSize(14);
+        etReply.setBackground(null);
+        etReply.setPadding(chatDp(ctx, 8), chatDp(ctx, 6), chatDp(ctx, 8), chatDp(ctx, 6));
+        etReply.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button bSend = new Button(ctx);
+        bSend.setText("إرسال");
+        bSend.setAllCaps(false);
+        bSend.setTextSize(13);
+        bSend.setTypeface(null, android.graphics.Typeface.BOLD);
+        bSend.setTextColor(android.graphics.Color.parseColor("#122018"));
+        bSend.setBackground(chatBoxBg(ctx, android.graphics.Color.parseColor("#D4AF37"), android.graphics.Color.parseColor("#946E18"), 12, 1));
+        bSend.setPadding(chatDp(ctx, 16), chatDp(ctx, 8), chatDp(ctx, 16), chatDp(ctx, 8));
+        LinearLayout.LayoutParams sendLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, chatDp(ctx, 42));
+        sendLp.setMarginStart(chatDp(ctx, 8));
+        bSend.setLayoutParams(sendLp);
+
+        composer.addView(etReply);
+        composer.addView(bSend);
+        container.addView(composer);
+
+        // Load Messages for this Client
+        FirebaseRepo.db().collection("chats").whereEqualTo("userEmail", email).limit(100).get()
+            .addOnSuccessListener(snap -> {
+                if (!isAdded()) return;
+                msgsBox.removeAllViews();
+                if (snap.isEmpty()) {
+                    android.widget.TextView empty = new android.widget.TextView(requireContext());
+                    empty.setText("لا توجد رسائل بعد. اكتب أول رد من الأسفل.");
+                    empty.setTextColor(android.graphics.Color.parseColor("#74877D"));
+                    empty.setGravity(android.view.Gravity.CENTER);
+                    msgsBox.addView(empty);
+                    return;
+                }
+                java.util.List<DocumentSnapshot> list = new java.util.ArrayList<>(snap.getDocuments());
+                java.util.Collections.sort(list, (a, b) -> {
+                    String ta = FirebaseRepo.str(a.get("createdAt"), FirebaseRepo.str(a.get("timestamp"), ""));
+                    String tb = FirebaseRepo.str(b.get("createdAt"), FirebaseRepo.str(b.get("timestamp"), ""));
+                    return ta.compareTo(tb);
+                });
+
+                android.content.Context c2 = requireContext();
+                for (DocumentSnapshot m : list) {
+                    String sender = FirebaseRepo.str(m.get("sender"), "client");
+                    String body = FirebaseRepo.str(m.get("message"), "");
+                    String dt = FirebaseRepo.str(m.get("date"), "");
+                    boolean isAdmin = "admin".equalsIgnoreCase(sender);
+
+                    LinearLayout row = new LinearLayout(c2);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(isAdmin ? android.view.Gravity.START : android.view.Gravity.END);
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    rlp.setMargins(0, 0, 0, chatDp(c2, 8));
+                    row.setLayoutParams(rlp);
+
+                    LinearLayout bubble = new LinearLayout(c2);
+                    bubble.setOrientation(LinearLayout.VERTICAL);
+                    bubble.setPadding(chatDp(c2, 12), chatDp(c2, 8), chatDp(c2, 12), chatDp(c2, 8));
+                    bubble.setBackground(chatBoxBg(
+                        c2,
+                        android.graphics.Color.parseColor(isAdmin ? "#14422C" : "#FFFFFF"),
+                        android.graphics.Color.parseColor(isAdmin ? "#14422C" : "#D5E0D9"),
+                        14,
+                        isAdmin ? 0 : 1
+                    ));
+
+                    android.widget.TextView tvWho = new android.widget.TextView(c2);
+                    tvWho.setText(isAdmin ? "الإدارة" : "العميل");
+                    tvWho.setTextSize(10);
+                    tvWho.setTypeface(null, android.graphics.Typeface.BOLD);
+                    tvWho.setTextColor(android.graphics.Color.parseColor(isAdmin ? "#F2D26B" : "#14422C"));
+                    bubble.addView(tvWho);
+
+                    android.widget.TextView tvMsg = new android.widget.TextView(c2);
+                    tvMsg.setText(body);
+                    tvMsg.setTextSize(14);
+                    tvMsg.setTextIsSelectable(true);
+                    tvMsg.setTextColor(android.graphics.Color.parseColor(isAdmin ? "#FFFFFF" : "#122018"));
+                    tvMsg.setPadding(0, chatDp(c2, 2), 0, chatDp(c2, 2));
+                    bubble.addView(tvMsg);
+
+                    if (!dt.isEmpty()) {
+                        android.widget.TextView tvDt = new android.widget.TextView(c2);
+                        tvDt.setText(dt);
+                        tvDt.setTextSize(10);
+                        tvDt.setTextColor(android.graphics.Color.parseColor(isAdmin ? "#C8DDD1" : "#74877D"));
+                        bubble.addView(tvDt);
+                    }
+
+                    LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    if (isAdmin) blp.setMarginEnd(chatDp(c2, 42));
+                    else blp.setMarginStart(chatDp(c2, 42));
+                    bubble.setLayoutParams(blp);
+
+                    row.addView(bubble);
+                    msgsBox.addView(row);
+                }
+            })
+            .addOnFailureListener(err -> {
+                if (!isAdded()) return;
+                tvLoading.setText("تعذر تحميل الرسائل: " + err.getMessage());
+            });
+
+        // Send Reply Handler
+        bSend.setOnClickListener(v -> {
+            String txt = etReply.getText().toString().trim();
+            if (txt.isEmpty()) return;
+            bSend.setEnabled(false);
+            String nowIso = FirebaseRepo.nowIso();
+            String tStr = FirebaseRepo.nowTime();
+
+            Map<String, Object> msg = new HashMap<>();
+            msg.put("userEmail", email);
+            msg.put("userPhone", phone);
+            msg.put("sender", "admin");
+            msg.put("message", txt);
+            msg.put("timestamp", nowIso);
+            msg.put("createdAt", nowIso);
+            msg.put("date", tStr);
+
+            Map<String, Object> th = new HashMap<>();
+            th.put("userEmail", email);
+            th.put("userPhone", phone);
+            th.put("lastMsg", txt);
+            th.put("lastSender", "admin");
+            th.put("lastDateLabel", tStr);
+            th.put("updatedAt", nowIso);
+            th.put("unreadAdmin", false);
+
+            FirebaseRepo.db().collection("chats").add(msg).addOnSuccessListener(ref -> {
+                FirebaseRepo.db().collection("chat_threads").document(email).set(th, SetOptions.merge())
+                    .addOnSuccessListener(x -> {
+                        if (!isAdded()) return;
+                        UiKit.toast(getContext(), "تم إرسال الرد");
+                        openAdminChatThread(container, email, phone);
+                    })
+                    .addOnFailureListener(err -> {
+                        if (isAdded()) { bSend.setEnabled(true); UiKit.toast(getContext(), "خطأ في التحديث"); }
+                    });
+            }).addOnFailureListener(err -> {
+                if (isAdded()) { bSend.setEnabled(true); UiKit.toast(getContext(), "فشل إرسال الرد"); }
+            });
         });
     }
 

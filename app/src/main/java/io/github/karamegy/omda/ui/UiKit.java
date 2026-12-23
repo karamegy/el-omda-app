@@ -61,8 +61,37 @@ public class UiKit {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(ctx, 14);
         box.setLayoutParams(lp);
+        box.post(() -> brightenHeroText(box, ctx, true));
         return box;
     }
+
+    private static void brightenHeroText(android.view.ViewGroup vg, Context ctx, boolean isRoot) {
+        if (!isRoot && vg.getBackground() != null) return;
+        int cPrimary = ContextCompat.getColor(ctx, R.color.text_primary);
+        int cSecondary = ContextCompat.getColor(ctx, R.color.text_secondary);
+        int cMuted = ContextCompat.getColor(ctx, R.color.text_muted);
+        int cGold = ContextCompat.getColor(ctx, R.color.royal_gold);
+        int cBrightGold = ContextCompat.getColor(ctx, R.color.royal_gold_bright);
+        int cSoftWhite = android.graphics.Color.parseColor("#E6F0EB");
+        int cMutedLight = android.graphics.Color.parseColor("#C8DDD1");
+        for (int i = 0; i < vg.getChildCount(); i++) {
+            android.view.View child = vg.getChildAt(i);
+            if (child instanceof android.view.ViewGroup) {
+                brightenHeroText((android.view.ViewGroup) child, ctx, false);
+            } else if (child instanceof android.widget.TextView
+                    && !(child instanceof android.widget.Button)
+                    && !(child instanceof android.widget.EditText)
+                    && child.getBackground() == null) {
+                android.widget.TextView tv = (android.widget.TextView) child;
+                int cur = tv.getCurrentTextColor();
+                if (cur == cPrimary) tv.setTextColor(android.graphics.Color.WHITE);
+                else if (cur == cSecondary) tv.setTextColor(cSoftWhite);
+                else if (cur == cMuted) tv.setTextColor(cMutedLight);
+                else if (cur == cGold) tv.setTextColor(cBrightGold);
+            }
+        }
+    }
+
 
     public static TextView heading(Context ctx, String text) {
         TextView tv = new TextView(ctx);
@@ -179,7 +208,7 @@ public class UiKit {
         btn.setAllCaps(false);
         btn.setBackgroundTintList(null);
         btn.setBackgroundResource(R.drawable.bg_badge_emerald);
-        btn.setTextColor(ContextCompat.getColor(ctx, R.color.royal_gold));
+        btn.setTextColor(ContextCompat.getColor(ctx, R.color.royal_gold_bright));
         btn.setTextSize(13f);
         btn.setTypeface(Typeface.DEFAULT_BOLD);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(

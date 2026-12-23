@@ -48,7 +48,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
                     android:text="أجود أنواع الأعلاف والحبوب المعتمدة لتوفير أقصى تغذية وأعلى أرباح — تسليم محلي وتصدير دولي B2B."
-                    android:textColor="@color/text_secondary"
+                    android:textColor="#E6F0EB"
                     android:textSize="12sp" />
 
                 <LinearLayout
