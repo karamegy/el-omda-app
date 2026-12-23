@@ -157,6 +157,8 @@ public class StoreFragment extends Fragment {
                 if (!isAdded()) return;
                 swipeRefresh.setRefreshing(false);
                 skeletonLoader.setVisibility(View.GONE);
+                tvEmptyProducts.setVisibility(View.VISIBLE);
+                tvEmptyProducts.setText(I18n.t("تعذر تحميل المنتجات: ", "Failed to load products: ") + error);
                 if (userTriggered) UiKit.toast(getContext(), error);
             }
         });

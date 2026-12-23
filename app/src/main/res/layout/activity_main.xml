@@ -15,6 +15,7 @@
 
         <!-- Royal Emerald & Gold Curved Header -->
         <LinearLayout
+            android:id="@+id/royalHeaderContainer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:background="@drawable/bg_royal_header"
@@ -172,6 +173,8 @@
 
         <!-- Luxury Bottom Bar with Elevated Floating Gold Cart Button -->
         <FrameLayout
+            android:id="@+id/bottomNavContainer"
+            android:background="@color/black_room_surface"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:clipChildren="false"
@@ -321,6 +324,7 @@
         android:orientation="vertical">
 
         <LinearLayout
+            android:id="@+id/drawerHeaderContainer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:background="@color/royal_emerald_dark"
@@ -378,7 +382,7 @@
                 android:orientation="vertical" />
         </ScrollView>
 
-        <Button
+        <androidx.appcompat.widget.AppCompatButton
             android:id="@+id/btnDrawerAuth"
             android:layout_width="match_parent"
             android:layout_height="48dp"

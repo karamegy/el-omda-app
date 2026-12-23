@@ -161,6 +161,7 @@ public class UiKit {
         Button btn = new Button(ctx);
         btn.setText(text);
         btn.setAllCaps(false);
+        btn.setBackgroundTintList(null);
         btn.setBackgroundResource(R.drawable.bg_gold_gradient_btn);
         btn.setTextColor(Color.BLACK);
         btn.setTextSize(13.5f);
@@ -176,6 +177,7 @@ public class UiKit {
         Button btn = new Button(ctx);
         btn.setText(text);
         btn.setAllCaps(false);
+        btn.setBackgroundTintList(null);
         btn.setBackgroundResource(R.drawable.bg_badge_emerald);
         btn.setTextColor(ContextCompat.getColor(ctx, R.color.royal_gold));
         btn.setTextSize(13f);
@@ -194,6 +196,7 @@ public class UiKit {
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(bgHex);
         gd.setCornerRadius(dp(ctx, 10));
+        btn.setBackgroundTintList(null);
         btn.setBackground(gd);
         btn.setTextColor(textHex);
         btn.setTextSize(12.5f);

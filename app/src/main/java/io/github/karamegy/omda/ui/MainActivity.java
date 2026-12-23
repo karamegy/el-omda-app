@@ -22,7 +22,10 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
 import androidx.core.view.GravityCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.fragment.app.Fragment;
 
@@ -80,6 +83,7 @@ public class MainActivity extends AppCompatActivity {
         setContentView(R.layout.activity_main);
 
         bindViews();
+        applySystemBarInsets();
         setupGoogleSignIn();
         setupListeners();
         updateNetworkIndicator();
@@ -112,6 +116,38 @@ public class MainActivity extends AppCompatActivity {
         headerSearchBar = findViewById(R.id.headerSearchBar);
         btnDrawerAuth = findViewById(R.id.btnDrawerAuth);
         applyHeaderLanguage();
+    }
+
+    private void applySystemBarInsets() {
+        final View header = findViewById(R.id.royalHeaderContainer);
+        final View bottomNav = findViewById(R.id.bottomNavContainer);
+        final View drawerHeader = findViewById(R.id.drawerHeaderContainer);
+        final View drawerPanel = findViewById(R.id.sideDrawerPanel);
+
+        final int hdrTop = header.getPaddingTop();
+        final int hdrStart = header.getPaddingStart();
+        final int hdrEnd = header.getPaddingEnd();
+        final int hdrBottom = header.getPaddingBottom();
+
+        final int dhTop = drawerHeader.getPaddingTop();
+        final int dhStart = drawerHeader.getPaddingStart();
+        final int dhEnd = drawerHeader.getPaddingEnd();
+        final int dhBottom = drawerHeader.getPaddingBottom();
+
+        final int botStart = bottomNav.getPaddingStart();
+        final int botTop = bottomNav.getPaddingTop();
+        final int botEnd = bottomNav.getPaddingEnd();
+        final int botBottom = bottomNav.getPaddingBottom();
+
+        ViewCompat.setOnApplyWindowInsetsListener(drawerLayout, (v, insets) -> {
+            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            header.setPaddingRelative(hdrStart, hdrTop + bars.top, hdrEnd, hdrBottom);
+            drawerHeader.setPaddingRelative(dhStart, dhTop + bars.top, dhEnd, dhBottom);
+            bottomNav.setPaddingRelative(botStart, botTop, botEnd, botBottom + bars.bottom);
+            drawerPanel.setPaddingRelative(drawerPanel.getPaddingStart(), drawerPanel.getPaddingTop(), drawerPanel.getPaddingEnd(), bars.bottom);
+            return insets;
+        });
+        ViewCompat.requestApplyInsets(drawerLayout);
     }
 
     private void applyHeaderLanguage() {
