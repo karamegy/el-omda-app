@@ -170,7 +170,7 @@ public class DriverFragment extends Fragment {
                 + "<script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'></script>"
                 + "<style>html,body,#map{margin:0;padding:0;width:100%;height:100%;}</style></head><body><div id='map'></div><script>"
                 + "var map=L.map('map').setView([" + mapLat + "," + mapLng + "],13);"
-                + "L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',{maxZoom:19,attribution:'OSM'}).addTo(map);"
+                + "L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'OSM'}).addTo(map);"
                 + mjs.toString()
                 + "</script></body></html>";
         wvMap.loadDataWithBaseURL("https://karamegy.github.io/", mapHtml, "text/html", "UTF-8", null);
