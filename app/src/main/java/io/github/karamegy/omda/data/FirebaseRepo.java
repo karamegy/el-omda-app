@@ -29,7 +29,7 @@ public class FirebaseRepo {
     public static final String SUPER_ADMIN_EMAIL_2 = "karamegy@gmail.com";
 
     public static boolean isSuperAdminEmail(String email) {
-        return email != null && (isSuperAdminEmail(email) || SUPER_ADMIN_EMAIL_2.equalsIgnoreCase(email));
+        return email != null && (SUPER_ADMIN_EMAIL.equalsIgnoreCase(email) || SUPER_ADMIN_EMAIL_2.equalsIgnoreCase(email));
     }
 
     public static String currentRole = "customer";
