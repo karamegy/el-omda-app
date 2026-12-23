@@ -168,6 +168,10 @@ public class AdminFragment extends Fragment {
                 catIds.add(cid);
                 labels.add(cname + " (" + cid + ")");
             }
+            if (!catIds.contains("export_feed")) {
+                catIds.add(0, "export_feed");
+                labels.add(0, "التصدير والجملة B2B (export_feed)");
+            }
             if (catIds.isEmpty()) {
                 catIds.add("feed");
                 labels.add("أعلاف وحبوب (feed)");
