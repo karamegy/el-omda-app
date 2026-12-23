@@ -964,8 +964,28 @@ public class AdminFragment extends Fragment {
                 FirebaseRepo.db().collection("chat_threads").document(email).set(th, SetOptions.merge())
                     .addOnSuccessListener(x -> {
                         if (!isAdded()) return;
+                        android.content.Context c2 = requireContext();
+                        bSend.setEnabled(true);
+                        etReply.setText("");
+                        if (msgsBox.getChildCount() == 1 && msgsBox.getChildAt(0) instanceof android.widget.TextView) msgsBox.removeAllViews();
+                        LinearLayout row = new LinearLayout(c2);
+                        row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(android.view.Gravity.START);
+                        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                        rlp.bottomMargin = chatDp(c2, 8); row.setLayoutParams(rlp);
+                        LinearLayout b = new LinearLayout(c2);
+                        b.setOrientation(LinearLayout.VERTICAL); b.setPadding(chatDp(c2, 12), chatDp(c2, 8), chatDp(c2, 12), chatDp(c2, 8));
+                        b.setBackground(chatBoxBg(c2, android.graphics.Color.parseColor("#14422C"), android.graphics.Color.parseColor("#14422C"), 14, 0));
+                        android.widget.TextView w = new android.widget.TextView(c2);
+                        w.setText("الإدارة"); w.setTextSize(10); w.setTypeface(null, android.graphics.Typeface.BOLD); w.setTextColor(android.graphics.Color.parseColor("#F2D26B")); b.addView(w);
+                        android.widget.TextView m = new android.widget.TextView(c2);
+                        m.setText(txt); m.setTextSize(14); m.setTextIsSelectable(true); m.setTextColor(android.graphics.Color.WHITE); m.setPadding(0, chatDp(c2, 2), 0, chatDp(c2, 2)); b.addView(m);
+                        android.widget.TextView d = new android.widget.TextView(c2);
+                        d.setText(tStr); d.setTextSize(10); d.setTextColor(android.graphics.Color.parseColor("#C8DDD1")); b.addView(d);
+                        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                        blp.setMarginEnd(chatDp(c2, 42)); b.setLayoutParams(blp);
+                        row.addView(b); msgsBox.addView(row);
+                        chatScroll.post(() -> chatScroll.fullScroll(android.view.View.FOCUS_DOWN));
                         UiKit.toast(getContext(), "تم إرسال الرد");
-                        openAdminChatThread(container, email, phone);
                     })
                     .addOnFailureListener(err -> {
                         if (isAdded()) { bSend.setEnabled(true); UiKit.toast(getContext(), "خطأ في التحديث"); }
