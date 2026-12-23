@@ -1,5 +1,8 @@
 package io.github.karamegy.omda.ui;
 
+import android.webkit.WebView;
+import android.webkit.WebSettings;
+import android.webkit.WebViewClient;
 import android.Manifest;
 import android.app.AlertDialog;
 import android.content.pm.PackageManager;
@@ -132,6 +135,47 @@ public class DriverFragment extends Fragment {
         hero.addView(btnGps);
         hero.addView(btnScale);
         root.addView(hero);
+
+        double mapLat = LocalCache.getSavedLat(requireContext());
+        double mapLng = LocalCache.getSavedLng(requireContext());
+        if (mapLat == 0.0 && mapLng == 0.0) { mapLat = 29.9720; mapLng = 31.1960; }
+        LinearLayout mapCard = UiKit.card(requireContext());
+        mapCard.addView(UiKit.heading(requireContext(), "خريطة التتبع وخط السير الحي"));
+        WebView wvMap = new WebView(requireContext());
+        int mapH = (int) (280 * getResources().getDisplayMetrics().density);
+        wvMap.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, mapH));
+        WebSettings ws = wvMap.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setUserAgentString("ElOmdaNativeApp/1.0 (Android)");
+        wvMap.setWebViewClient(new WebViewClient());
+        wvMap.setOnTouchListener((v, ev) -> {
+            v.getParent().requestDisallowInterceptTouchEvent(true);
+            return false;
+        });
+        StringBuilder mjs = new StringBuilder();
+        mjs.append("var pts=[[").append(mapLat).append(",").append(mapLng).append("]];");
+        mjs.append("L.marker([").append(mapLat).append(",").append(mapLng).append("]).addTo(map).bindPopup('<b>موقع السيارة الحالي</b>').openPopup();");
+        for (Models.Order o : activeOrders) {
+            if (o.lat != 0.0 || o.lng != 0.0) {
+                String lbl = (o.id != null && o.id.length() > 6 ? o.id.substring(0, 6) : "طلب").replace("'", "");
+                mjs.append("L.circleMarker([").append(o.lat).append(",").append(o.lng)
+                   .append("],{radius:8,color:'#173627',fillColor:'#D4AF37',fillOpacity:1}).addTo(map).bindPopup('شحنة #").append(lbl).append("');");
+                mjs.append("pts.push([").append(o.lat).append(",").append(o.lng).append("]);");
+            }
+        }
+        mjs.append("if(pts.length>1){L.polyline(pts,{color:'#173627',weight:4}).addTo(map);map.fitBounds(pts,{padding:[30,30]});}");
+        String mapHtml = "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no'/>"
+                + "<link rel='stylesheet' href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'/>"
+                + "<script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'></script>"
+                + "<style>html,body,#map{margin:0;padding:0;width:100%;height:100%;}</style></head><body><div id='map'></div><script>"
+                + "var map=L.map('map').setView([" + mapLat + "," + mapLng + "],13);"
+                + "L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',{maxZoom:19,attribution:'OSM'}).addTo(map);"
+                + mjs.toString()
+                + "</script></body></html>";
+        wvMap.loadDataWithBaseURL("https://karamegy.github.io/", mapHtml, "text/html", "UTF-8", null);
+        mapCard.addView(wvMap);
+        root.addView(mapCard);
 
         if (activeOrders.isEmpty()) {
             root.addView(UiKit.subtext(requireContext(), "لا توجد شحنات قيد التوصيل حالياً."));

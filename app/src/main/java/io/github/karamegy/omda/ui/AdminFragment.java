@@ -1,5 +1,7 @@
 package io.github.karamegy.omda.ui;
 
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.app.AlertDialog;
 import android.graphics.Bitmap;
 import android.net.Uri;
@@ -143,13 +145,45 @@ public class AdminFragment extends Fragment {
         EditText etWsPrice = UiKit.numberInput(requireContext(), "سعر الجملة للشكارة 20+ (اختياري)");
         EditText etCat = UiKit.textInput(requireContext(), "معرف القسم (مثال: feed أو export_feed)");
         etCat.setText("feed");
+        etCat.setVisibility(View.GONE);
+        final java.util.List<String> catIds = new java.util.ArrayList<>();
+        catIds.add("feed");
+        Spinner spCat = UiKit.spinner(requireContext(), new String[]{"جاري تحميل الأقسام..."});
+        spCat.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View v, int pos, long id) {
+                if (pos >= 0 && pos < catIds.size()) etCat.setText(catIds.get(pos));
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
+        FirebaseRepo.db().collection("categories").limit(50).get().addOnSuccessListener(snap -> {
+            if (!isAdded()) return;
+            java.util.List<String> labels = new java.util.ArrayList<>();
+            catIds.clear();
+            for (DocumentSnapshot d : snap.getDocuments()) {
+                String cid = d.getString("id");
+                if (cid == null || cid.trim().isEmpty()) cid = d.getId();
+                String cname = d.getString("nameAr");
+                if (cname == null || cname.trim().isEmpty()) cname = d.getString("name");
+                if (cname == null || cname.trim().isEmpty()) cname = cid;
+                catIds.add(cid);
+                labels.add(cname + " (" + cid + ")");
+            }
+            if (catIds.isEmpty()) {
+                catIds.add("feed");
+                labels.add("أعلاف وحبوب (feed)");
+            }
+            ArrayAdapter<String> catAd = new ArrayAdapter<>(requireContext(), android.R.layout.simple_spinner_item, labels);
+            catAd.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+            spCat.setAdapter(catAd);
+            etCat.setText(catIds.get(0));
+        });
         Button btnPick = UiKit.emeraldButton(requireContext(), "اختيار صورة المنتج (ضغط تلقائي + Firestore)");
         tvPickedProdImage = UiKit.subtext(requireContext(), "لم يتم اختيار صورة بعد");
         Button btnSave = UiKit.goldButton(requireContext(), "نشر المنتج الآن");
 
         btnPick.setOnClickListener(v -> pickProductImgLauncher.launch("image/*"));
         form.addView(etAr); form.addView(etEn); form.addView(etPrice); form.addView(etWsPrice);
-        form.addView(etCat); form.addView(btnPick); form.addView(tvPickedProdImage); form.addView(btnSave);
+        form.addView(UiKit.subtext(requireContext(), "اختر القسم:")); form.addView(spCat); form.addView(etCat); form.addView(btnPick); form.addView(tvPickedProdImage); form.addView(btnSave);
         root.addView(form);
 
         btnSave.setOnClickListener(v -> {
@@ -297,7 +331,7 @@ public class AdminFragment extends Fragment {
 
                             bAssign.setOnClickListener(x -> {
                                 int idx = spVeh.getSelectedItemPosition();
-                                if (idx <= 0) return;
+                                if (idx <= 0) { UiKit.toast(getContext(), "اختر سيارة من القائمة أولاً"); return; }
                                 Models.Vehicle sel = vehs.get(idx - 1);
                                 Map<String, Object> up = new HashMap<>();
                                 up.put("assignedVehicle", sel.plate);

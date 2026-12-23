@@ -173,7 +173,7 @@ public class UiKit {
     }
 
     public static Spinner spinner(Context ctx, String[] items) {
-        Spinner sp = new Spinner(ctx);
+        Spinner sp = new Spinner(ctx, Spinner.MODE_DIALOG);
         sp.setBackgroundResource(R.drawable.bg_input_dark);
         ArrayAdapter<String> adapter = new ArrayAdapter<>(ctx, android.R.layout.simple_spinner_item, items);
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
