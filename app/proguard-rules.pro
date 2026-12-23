@@ -1,0 +1,2 @@
+-keep class io.github.karamegy.omda.data.Models$** { *; }
+-keepattributes Signature, InnerClasses, EnclosingMethod

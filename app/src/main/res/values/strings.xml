@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">العمدة</string>
+    <string name="brand_sub">مؤسسة</string>
+    <string name="brand_title">الإخلاص</string>
+    <string name="brand_tagline">للأعلاف الطبيعية والحبوب</string>
+    <string name="google_web_client_id">1078714497381-i2q7tsf02r39dq5m1mp5ndd66sltmced.apps.googleusercontent.com</string>
+    <string name="export_whatsapp">201114099799</string>
+    <string name="export_phone">+201114099799</string>
+    <string name="privacy_policy_url">https://karamegy.github.io/el-omda-app/privacy-policy.html</string>
+</resources>

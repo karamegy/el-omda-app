@@ -1,0 +1,705 @@
+package io.github.karamegy.omda.ui;
+
+import android.app.AlertDialog;
+import android.graphics.Bitmap;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.TextView;
+
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
+import androidx.fragment.app.Fragment;
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
+
+import com.google.firebase.firestore.DocumentSnapshot;
+import com.google.firebase.firestore.SetOptions;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+import io.github.karamegy.omda.R;
+import io.github.karamegy.omda.data.FirebaseRepo;
+import io.github.karamegy.omda.data.FirebaseStorageHelper;
+import io.github.karamegy.omda.data.Models;
+import io.github.karamegy.omda.util.QrPdfHelper;
+
+public class AdminFragment extends Fragment {
+    private SwipeRefreshLayout swipe;
+    private LinearLayout root;
+    private String activeTab = "products";
+
+    private Uri pickedProductImageUri = null;
+    private TextView tvPickedProdImage = null;
+    private ActivityResultLauncher<String> pickProductImgLauncher;
+
+    @Override
+    public void onCreate(@Nullable Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        pickProductImgLauncher = registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
+            if (uri != null) {
+                pickedProductImageUri = uri;
+                if (tvPickedProdImage != null) tvPickedProdImage.setText("✓ تم اختيار الصورة (سيتم ضغطها وحفظها في Firestore مجاناً)");
+            }
+        });
+    }
+
+    @Nullable @Override
+    public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
+        return inflater.inflate(R.layout.fragment_dynamic_scroll, container, false);
+    }
+
+    @Override
+    public void onViewCreated(@NonNull View v, @Nullable Bundle savedInstanceState) {
+        swipe = v.findViewById(R.id.swipeRefreshDynamic);
+        root = v.findViewById(R.id.dynamicContentRoot);
+        swipe.setOnRefreshListener(this::renderCurrentTab);
+        renderCurrentTab();
+    }
+
+    private void renderCurrentTab() {
+        swipe.setRefreshing(false);
+        root.removeAllViews();
+
+        LinearLayout hero = UiKit.heroCard(requireContext());
+        hero.addView(UiKit.heading(requireContext(), "لوحة الإدارة والتحكم الشامل — العمدة"));
+        hero.addView(UiKit.subtext(requireContext(), "حفظ الصور مضغوطة داخل Firestore مجاناً (باقة Spark) • إدارة كاملة لكافة الأقسام"));
+        root.addView(hero);
+
+        // Horizontal Scrollable Admin Tabs
+        HorizontalScrollView hsv = new HorizontalScrollView(requireContext());
+        hsv.setHorizontalScrollBarEnabled(false);
+        LinearLayout tabsRow = new LinearLayout(requireContext());
+        tabsRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        String[][] tabs = {
+                {"products", "المنتجات"},
+                {"categories", "الأقسام"},
+                {"orders", "الطلبات"},
+                {"accounting", "المحاسبة والتحويلات"},
+                {"export", "التصدير B2B"},
+                {"market", "البورصة"},
+                {"quality", "الجودة"},
+                {"chats", "الشات"},
+                {"fleet", "الأسطول"},
+                {"notifs", "الإشعارات"},
+                {"users", "الرتب"}
+        };
+        for (String[] t : tabs) {
+            if ("users".equals(t[0]) && !FirebaseRepo.isAdmin()) continue;
+            boolean active = t[0].equals(activeTab);
+            Button b = UiKit.coloredButton(requireContext(), t[1], active ? 0xFFD4AF37 : 0xFF173627, active ? 0xFF000000 : 0xFFFFFFFF);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, UiKit.dp(requireContext(), 38));
+            lp.setMarginEnd(UiKit.dp(requireContext(), 6));
+            b.setLayoutParams(lp);
+            b.setOnClickListener(v -> { activeTab = t[0]; renderCurrentTab(); });
+            tabsRow.addView(b);
+        }
+        hsv.addView(tabsRow);
+        LinearLayout.LayoutParams hsvLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        hsvLp.bottomMargin = UiKit.dp(requireContext(), 12);
+        hsv.setLayoutParams(hsvLp);
+        root.addView(hsv);
+
+        switch (activeTab) {
+            case "categories": renderCategoriesAdmin(); break;
+            case "orders": renderOrdersAdmin(); break;
+            case "accounting": renderAccountingAdmin(); break;
+            case "export": renderExportAdmin(); break;
+            case "market": renderMarketAdmin(); break;
+            case "quality": renderQualityAdmin(); break;
+            case "chats": renderChatsAdmin(); break;
+            case "fleet": renderFleetAdmin(); break;
+            case "notifs": renderNotifsAdmin(); break;
+            case "users": renderUsersAdmin(); break;
+            default: renderProductsAdmin(); break;
+        }
+    }
+
+    // 1. Products CRUD (Firebase Storage Compressed Upload)
+    private void renderProductsAdmin() {
+        pickedProductImageUri = null;
+        LinearLayout form = UiKit.card(requireContext());
+        form.addView(UiKit.heading(requireContext(), "إضافة منتج جديد (حفظ الصورة في Firestore)"));
+        EditText etAr = UiKit.textInput(requireContext(), "اسم المنتج بالعربية");
+        EditText etEn = UiKit.textInput(requireContext(), "اسم المنتج بالإنجليزية (اختياري)");
+        EditText etPrice = UiKit.numberInput(requireContext(), "السعر القطاعي (ج.م)");
+        EditText etWsPrice = UiKit.numberInput(requireContext(), "سعر الجملة للشكارة 20+ (اختياري)");
+        EditText etCat = UiKit.textInput(requireContext(), "معرف القسم (مثال: feed أو export_feed)");
+        etCat.setText("feed");
+        Button btnPick = UiKit.emeraldButton(requireContext(), "اختيار صورة المنتج (ضغط تلقائي + Firestore)");
+        tvPickedProdImage = UiKit.subtext(requireContext(), "لم يتم اختيار صورة بعد");
+        Button btnSave = UiKit.goldButton(requireContext(), "نشر المنتج الآن");
+
+        btnPick.setOnClickListener(v -> pickProductImgLauncher.launch("image/*"));
+        form.addView(etAr); form.addView(etEn); form.addView(etPrice); form.addView(etWsPrice);
+        form.addView(etCat); form.addView(btnPick); form.addView(tvPickedProdImage); form.addView(btnSave);
+        root.addView(form);
+
+        btnSave.setOnClickListener(v -> {
+            String name = etAr.getText().toString().trim();
+            double price = FirebaseRepo.num(etPrice.getText().toString(), -1);
+            if (name.isEmpty() || price < 0) { UiKit.toast(getContext(), "أدخل اسم وسعر صحيح"); return; }
+            btnSave.setEnabled(false);
+
+            if (pickedProductImageUri != null) {
+                btnSave.setText("جاري ضغط ورفع الصورة...");
+                FirebaseStorageHelper.uploadCompressedImage(requireContext(), pickedProductImageUri, "products", new FirebaseStorageHelper.UploadCallback() {
+                    @Override public void onProgress(int p) { btnSave.setText("جاري الرفع (" + p + "%)..."); }
+                    @Override public void onSuccess(String url) { saveProductDoc(name, etEn.getText().toString().trim(), price, FirebaseRepo.num(etWsPrice.getText().toString(), 0), etCat.getText().toString().trim(), url); }
+                    @Override public void onError(String err) { btnSave.setEnabled(true); btnSave.setText("نشر المنتج الآن"); UiKit.toast(getContext(), err); }
+                });
+            } else {
+                saveProductDoc(name, etEn.getText().toString().trim(), price, FirebaseRepo.num(etWsPrice.getText().toString(), 0), etCat.getText().toString().trim(), "");
+            }
+        });
+
+        LinearLayout listBox = new LinearLayout(requireContext());
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(listBox);
+
+        FirebaseRepo.fetchProducts(new FirebaseRepo.DataCallback<List<Models.Product>>() {
+            @Override public void onSuccess(List<Models.Product> list) {
+                if (!isAdded()) return;
+                for (Models.Product p : list) {
+                    LinearLayout c = UiKit.card(requireContext());
+                    c.addView(UiKit.label(requireContext(), p.name + " — " + String.format(Locale.US, "%,.0f ج.م", p.price) + " (" + p.category + ")"));
+                    Button bDel = UiKit.coloredButton(requireContext(), "حذف المنتج", 0xFFDC2626, 0xFFFFFFFF);
+                    bDel.setOnClickListener(x -> FirebaseRepo.db().collection("products").document(p.id).delete().addOnSuccessListener(v -> renderCurrentTab()));
+                    c.addView(bDel);
+                    listBox.addView(c);
+                }
+            }
+            @Override public void onError(String e) {}
+        });
+    }
+
+    private void saveProductDoc(String name, String nameEn, double price, double wsPrice, String cat, String mediaUrl) {
+        Map<String, Object> m = new HashMap<>();
+        m.put("name", name);
+        m.put("nameEn", nameEn);
+        m.put("price", price);
+        m.put("wholesalePrice", wsPrice);
+        m.put("wholesaleMinQty", 20);
+        m.put("category", cat.isEmpty() ? "feed" : cat);
+        m.put("mediaUrl", mediaUrl);
+        m.put("mediaType", "image");
+        m.put("updatedAt", FirebaseRepo.nowIso());
+        FirebaseRepo.db().collection("products").add(m).addOnSuccessListener(r -> {
+            UiKit.toast(getContext(), "تم نشر المنتج على Firebase بنجاح!");
+            renderCurrentTab();
+        });
+    }
+
+    // 2. Categories CRUD
+    private void renderCategoriesAdmin() {
+        LinearLayout form = UiKit.card(requireContext());
+        form.addView(UiKit.heading(requireContext(), "إضافة قسم جديد"));
+        EditText etId = UiKit.textInput(requireContext(), "معرف القسم (Slug) مثال: poultry");
+        EditText etAr = UiKit.textInput(requireContext(), "اسم القسم بالعربية");
+        EditText etEn = UiKit.textInput(requireContext(), "اسم القسم بالإنجليزية");
+        Button btnSave = UiKit.goldButton(requireContext(), "حفظ القسم");
+        form.addView(etId); form.addView(etAr); form.addView(etEn); form.addView(btnSave);
+        root.addView(form);
+
+        btnSave.setOnClickListener(v -> {
+            String id = etId.getText().toString().trim();
+            String ar = etAr.getText().toString().trim();
+            if (id.isEmpty() || ar.isEmpty()) return;
+            Map<String, Object> m = new HashMap<>();
+            m.put("name", ar);
+            m.put("nameEn", etEn.getText().toString().trim());
+            m.put("icon", "fa-solid fa-wheat-awn");
+            FirebaseRepo.db().collection("categories").document(id).set(m, SetOptions.merge())
+                    .addOnSuccessListener(x -> { UiKit.toast(getContext(), "تم حفظ القسم!"); renderCurrentTab(); });
+        });
+
+        LinearLayout listBox = new LinearLayout(requireContext());
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(listBox);
+        FirebaseRepo.fetchCategories(new FirebaseRepo.DataCallback<List<Models.Category>>() {
+            @Override public void onSuccess(List<Models.Category> list) {
+                if (!isAdded()) return;
+                for (Models.Category c : list) {
+                    LinearLayout card = UiKit.card(requireContext());
+                    card.addView(UiKit.label(requireContext(), c.name + " [" + c.id + "]"));
+                    Button bDel = UiKit.coloredButton(requireContext(), "حذف", 0xFFDC2626, 0xFFFFFFFF);
+                    bDel.setOnClickListener(x -> FirebaseRepo.db().collection("categories").document(c.id).delete().addOnSuccessListener(v -> renderCurrentTab()));
+                    card.addView(bDel);
+                    listBox.addView(card);
+                }
+            }
+            @Override public void onError(String e) {}
+        });
+    }
+
+    // 3. Orders Management + Export A4/A5 Report + Ratings Viewer
+    private void renderOrdersAdmin() {
+        LinearLayout bar = UiKit.card(requireContext());
+        Button btnExportReport = UiKit.goldButton(requireContext(), "تصدير تقرير الطلبات الشامل (PDF / PNG A4)");
+        Button btnRatings = UiKit.emeraldButton(requireContext(), "عرض سجل تقييمات وتعليقات العملاء");
+        bar.addView(btnExportReport);
+        bar.addView(btnRatings);
+        root.addView(bar);
+
+        LinearLayout listBox = new LinearLayout(requireContext());
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(listBox);
+
+        FirebaseRepo.fetchVehicles(new FirebaseRepo.DataCallback<List<Models.Vehicle>>() {
+            @Override public void onSuccess(List<Models.Vehicle> vehs) {
+                FirebaseRepo.fetchOrders(null, new FirebaseRepo.DataCallback<List<Models.Order>>() {
+                    @Override public void onSuccess(List<Models.Order> orders) {
+                        if (!isAdded()) return;
+                        btnExportReport.setOnClickListener(v -> {
+                            List<String> lines = new ArrayList<>();
+                            double sum = 0;
+                            for (Models.Order o : orders) {
+                                sum += o.total;
+                                String sid = o.id.length() > 6 ? o.id.substring(0, 6) : o.id;
+                                lines.add("#" + sid + " | " + o.userEmail + " | " + String.format(Locale.US, "%,.0f ج.م", o.total) + " | " + o.status);
+                            }
+                            Bitmap bmp = QrPdfHelper.renderTableReportBitmap("تقرير الطلبات والمبيعات", "إجمالي: " + String.format(Locale.US, "%,.0f ج.م", sum), lines, false);
+                            QrPdfHelper.shareBitmapAsPdf(requireContext(), bmp, "Omda_Orders_Report_A4", "تقرير الطلبات", false);
+                        });
+
+                        String[] vPlates = new String[vehs.size() + 1];
+                        vPlates[0] = "اختر سيارة الأسطول";
+                        for (int i = 0; i < vehs.size(); i++) vPlates[i + 1] = vehs.get(i).plate;
+
+                        for (Models.Order o : orders) {
+                            LinearLayout c = UiKit.card(requireContext());
+                            String sid = o.id.length() > 6 ? o.id.substring(0, 6) : o.id;
+                            c.addView(UiKit.label(requireContext(), "طلب #" + sid + " • " + o.userEmail + " • " + String.format(Locale.US, "%,.0f ج.م", o.total)));
+                            c.addView(UiKit.subtext(requireContext(), "الحالة: " + o.status + " | الدفع: " + o.paymentType + " | السيارة: " + o.assignedVehicle));
+                            Spinner spVeh = UiKit.spinner(requireContext(), vPlates);
+                            c.addView(spVeh);
+                            LinearLayout btns = UiKit.row(requireContext());
+                            Button bAssign = UiKit.coloredButton(requireContext(), "تعيين سيارة", 0xFF173627, 0xFFD4AF37);
+                            Button bDone = UiKit.coloredButton(requireContext(), "تم التسليم", 0xFF15803D, 0xFFFFFFFF);
+                            Button bDel = UiKit.coloredButton(requireContext(), "حذف", 0xFFDC2626, 0xFFFFFFFF);
+
+                            bAssign.setOnClickListener(x -> {
+                                int idx = spVeh.getSelectedItemPosition();
+                                if (idx <= 0) return;
+                                Models.Vehicle sel = vehs.get(idx - 1);
+                                Map<String, Object> up = new HashMap<>();
+                                up.put("assignedVehicle", sel.plate);
+                                up.put("assignedDriver", sel.driver);
+                                up.put("status", "جاري التوصيل عبر سيارة (" + sel.plate + ")");
+                                FirebaseRepo.db().collection("orders").document(o.id).update(up).addOnSuccessListener(v -> renderCurrentTab());
+                            });
+                            bDone.setOnClickListener(x -> FirebaseRepo.db().collection("orders").document(o.id).update("status", "تم التسليم بنجاح").addOnSuccessListener(v -> renderCurrentTab()));
+                            bDel.setOnClickListener(x -> FirebaseRepo.db().collection("orders").document(o.id).delete().addOnSuccessListener(v -> renderCurrentTab()));
+
+                            btns.addView(bAssign); btns.addView(bDone); btns.addView(bDel);
+                            c.addView(btns);
+                            listBox.addView(c);
+                        }
+                    }
+                    @Override public void onError(String e) {}
+                });
+            }
+            @Override public void onError(String e) {}
+        });
+
+        btnRatings.setOnClickListener(v -> {
+            FirebaseRepo.db().collection("order_ratings").limit(80).get().addOnSuccessListener(snap -> {
+                StringBuilder sb = new StringBuilder();
+                for (DocumentSnapshot d : snap.getDocuments()) {
+                    sb.append("★ ").append((int) FirebaseRepo.num(d.get("stars"), 5)).append("/5 — ")
+                            .append(FirebaseRepo.str(d.get("userEmail"), "")).append("\n")
+                            .append(FirebaseRepo.str(d.get("note"), "(بدون تعليق)")).append("\n\n");
+                }
+                new AlertDialog.Builder(requireContext())
+                        .setTitle("تقييمات العملاء")
+                        .setMessage(sb.length() > 0 ? sb.toString() : "لا توجد تقييمات بعد.")
+                        .setPositiveButton("إغلاق", null).show();
+            });
+        });
+    }
+
+    // 4. Accounting, Credit Payments, Transfer Approvals (InstaPay / Wallet) & Payment Config
+    private void renderAccountingAdmin() {
+        // Pending Transfers Review Queue
+        LinearLayout trCard = UiKit.card(requireContext());
+        trCard.addView(UiKit.heading(requireContext(), "مراجعة تحويلات إنستا باي والمحافظ الإلكترونية"));
+        LinearLayout trList = new LinearLayout(requireContext());
+        trList.setOrientation(LinearLayout.VERTICAL);
+        trCard.addView(trList);
+        root.addView(trCard);
+
+        FirebaseRepo.db().collection("payment_transfers").limit(80).get().addOnSuccessListener(snap -> {
+            if (!isAdded()) return;
+            if (snap.isEmpty()) trList.addView(UiKit.subtext(requireContext(), "لا توجد تحويلات مسجلة حالياً."));
+            for (DocumentSnapshot d : snap.getDocuments()) {
+                String status = FirebaseRepo.str(d.get("status"), "pending");
+                String email = FirebaseRepo.str(d.get("clientEmail"), "");
+                double amt = FirebaseRepo.num(d.get("amount"), 0);
+                String purpose = FirebaseRepo.str(d.get("purpose"), "order");
+                String orderId = FirebaseRepo.str(d.get("orderId"), "");
+                String refCode = FirebaseRepo.str(d.get("transferRef"), "");
+                String methodLbl = FirebaseRepo.str(d.get("methodLabel"), "");
+                String receiptUrl = FirebaseRepo.str(d.get("receiptUrl"), "");
+
+                LinearLayout c = UiKit.card(requireContext());
+                c.addView(UiKit.badge(requireContext(), status + " • " + methodLbl, "approved".equals(status) ? 0xFF15803D : 0xFF7C3AED, 0xFFFFFFFF));
+                c.addView(UiKit.label(requireContext(), email + " — " + String.format(Locale.US, "%,.0f ج.م", amt)));
+                c.addView(UiKit.subtext(requireContext(), "المرجع: " + refCode + " | النوع: " + purpose));
+                if (!receiptUrl.isEmpty()) {
+                    Button bViewReceipt = UiKit.emeraldButton(requireContext(), "عرض صورة إيصال التحويل");
+                    bViewReceipt.setOnClickListener(v -> {
+                        ImageView iv = new ImageView(requireContext());
+                        iv.setAdjustViewBounds(true);
+                        iv.setPadding(16, 16, 16, 16);
+                        UiKit.loadImage(iv, receiptUrl);
+                        new AlertDialog.Builder(requireContext())
+                                .setTitle("إيصال التحويل — " + email)
+                                .setView(iv)
+                                .setPositiveButton("إغلاق", null)
+                                .show();
+                    });
+                    c.addView(bViewReceipt);
+                }
+
+                LinearLayout row = UiKit.row(requireContext());
+                if ("pending".equals(status)) {
+                    Button bOk = UiKit.coloredButton(requireContext(), "تأكيد الاستلام", 0xFF15803D, 0xFFFFFFFF);
+                    Button bRej = UiKit.coloredButton(requireContext(), "رفض", 0xFFDC2626, 0xFFFFFFFF);
+                    bOk.setOnClickListener(v -> {
+                        if ("order".equals(purpose) && !orderId.isEmpty()) {
+                            Map<String, Object> oUp = new HashMap<>();
+                            oUp.put("status", "مدفوع (تم تأكيد التحويل) - قيد الشحن");
+                            oUp.put("paymentStatus", "verified");
+                            FirebaseRepo.db().collection("orders").document(orderId).update(oUp);
+                        } else if ("credit_repayment".equals(purpose)) {
+                            Map<String, Object> cp = new HashMap<>();
+                            cp.put("clientEmail", email);
+                            cp.put("amount", amt);
+                            cp.put("note", methodLbl + " معتمد - مرجع: " + refCode);
+                            cp.put("recordedBy", FirebaseRepo.currentEmail());
+                            cp.put("date", FirebaseRepo.todayDate());
+                            cp.put("createdAt", FirebaseRepo.nowIso());
+                            FirebaseRepo.db().collection("credit_payments").add(cp);
+                        }
+                        FirebaseRepo.db().collection("payment_transfers").document(d.getId()).update("status", "approved")
+                                .addOnSuccessListener(x -> renderCurrentTab());
+                    });
+                    bRej.setOnClickListener(v -> FirebaseRepo.db().collection("payment_transfers").document(d.getId()).update("status", "rejected")
+                            .addOnSuccessListener(x -> renderCurrentTab()));
+                    row.addView(bOk); row.addView(bRej);
+                }
+                Button bDel = UiKit.coloredButton(requireContext(), "حذف", 0xFF991B1B, 0xFFFFFFFF);
+                bDel.setOnClickListener(v -> FirebaseRepo.db().collection("payment_transfers").document(d.getId()).delete().addOnSuccessListener(x -> renderCurrentTab()));
+                row.addView(bDel);
+                c.addView(row);
+                trList.addView(c);
+            }
+        });
+
+        // Record Cash Repayment for Credit Client
+        LinearLayout payForm = UiKit.card(requireContext());
+        payForm.addView(UiKit.heading(requireContext(), "تسجيل دفعة سداد نقدي من عميل آجل"));
+        EditText etEmail = UiKit.textInput(requireContext(), "البريد الإلكتروني للعميل");
+        EditText etAmt = UiKit.numberInput(requireContext(), "المبلغ المسدد (ج.م)");
+        EditText etNote = UiKit.textInput(requireContext(), "ملاحظة / رقم الإيصال");
+        Button btnRec = UiKit.goldButton(requireContext(), "تسجيل الدفعة وخصمها من المديونية");
+        payForm.addView(etEmail); payForm.addView(etAmt); payForm.addView(etNote); payForm.addView(btnRec);
+        root.addView(payForm);
+
+        btnRec.setOnClickListener(v -> {
+            String em = etEmail.getText().toString().trim();
+            double amt = FirebaseRepo.num(etAmt.getText().toString(), 0);
+            if (em.isEmpty() || amt <= 0) return;
+            Map<String, Object> cp = new HashMap<>();
+            cp.put("clientEmail", em);
+            cp.put("amount", amt);
+            cp.put("note", etNote.getText().toString().trim());
+            cp.put("recordedBy", FirebaseRepo.currentEmail());
+            cp.put("date", FirebaseRepo.todayDate());
+            cp.put("createdAt", FirebaseRepo.nowIso());
+            FirebaseRepo.db().collection("credit_payments").add(cp).addOnSuccessListener(x -> {
+                UiKit.toast(getContext(), "تم تسجيل الدفعة بنجاح!");
+                renderCurrentTab();
+            });
+        });
+
+        // Payment Accounts Settings (InstaPay & Wallet)
+        LinearLayout cfgCard = UiKit.card(requireContext());
+        cfgCard.addView(UiKit.heading(requireContext(), "إعدادات حسابات استقبال التحويلات"));
+        EditText etIpa = UiKit.textInput(requireContext(), "عنوان إنستا باي (IPA)");
+        etIpa.setText(FirebaseRepo.paymentConfig.instapayIpa);
+        EditText etWallet = UiKit.textInput(requireContext(), "أرقام المحافظ الإلكترونية (كاش)");
+        etWallet.setText(FirebaseRepo.paymentConfig.walletNumbers);
+        Button btnCfg = UiKit.emeraldButton(requireContext(), "حفظ حسابات الاستقبال");
+        cfgCard.addView(etIpa); cfgCard.addView(etWallet); cfgCard.addView(btnCfg);
+        root.addView(cfgCard);
+
+        btnCfg.setOnClickListener(v -> {
+            Map<String, Object> m = new HashMap<>();
+            m.put("instapayIpa", etIpa.getText().toString().trim());
+            m.put("walletNumbers", etWallet.getText().toString().trim());
+            m.put("updatedAt", FirebaseRepo.nowIso());
+            FirebaseRepo.db().collection("app_settings").document("payments_config").set(m, SetOptions.merge())
+                    .addOnSuccessListener(x -> {
+                        FirebaseRepo.paymentConfig.instapayIpa = etIpa.getText().toString().trim();
+                        FirebaseRepo.paymentConfig.walletNumbers = etWallet.getText().toString().trim();
+                        UiKit.toast(getContext(), "تم حفظ إعدادات الحسابات!");
+                    });
+        });
+    }
+
+    // 5. Export B2B RFQs & Shipment Stages
+    private void renderExportAdmin() {
+        LinearLayout listBox = new LinearLayout(requireContext());
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(listBox);
+
+        FirebaseRepo.fetchRfqOrders(null, new FirebaseRepo.DataCallback<List<Models.RfqOrder>>() {
+            @Override public void onSuccess(List<Models.RfqOrder> list) {
+                if (!isAdded()) return;
+                if (list.isEmpty()) listBox.addView(UiKit.subtext(requireContext(), "لا توجد طلبات تصدير أو عينات حالياً."));
+                for (Models.RfqOrder r : list) {
+                    LinearLayout c = UiKit.card(requireContext());
+                    c.addView(UiKit.badge(requireContext(), "SAMPLE".equals(r.incoterm) ? "عينة فحص" : "تصدير B2B • " + r.incoterm, 0xFF173627, 0xFFD4AF37));
+                    c.addView(UiKit.label(requireContext(), r.companyName + " — " + r.productTitle));
+                    c.addView(UiKit.subtext(requireContext(), "الكمية: " + r.quantity + " | الوجهة: " + r.destination + " | الهاتف: " + r.phone));
+                    EditText etCont = UiKit.textInput(requireContext(), "رقم الحاوية / B/L");
+                    etCont.setText(r.containerNo);
+                    Spinner spStage = UiKit.spinner(requireContext(), new String[]{"1. اعتماد RFQ", "2. التصنيع والتعبئة", "3. الفحص والحجر", "4. التخليص الجمركي", "5. في البحر", "6. وصلت الميناء"});
+                    spStage.setSelection(Math.max(0, Math.min(5, r.exportStageStep - 1)));
+                    c.addView(etCont); c.addView(spStage);
+
+                    LinearLayout row = UiKit.row(requireContext());
+                    Button bSave = UiKit.coloredButton(requireContext(), "حفظ التحديث", 0xFF173627, 0xFFD4AF37);
+                    Button bWa = UiKit.coloredButton(requireContext(), "واتساب", 0xFF25D366, 0xFFFFFFFF);
+                    Button bDel = UiKit.coloredButton(requireContext(), "حذف", 0xFFDC2626, 0xFFFFFFFF);
+                    bSave.setOnClickListener(v -> {
+                        Map<String, Object> up = new HashMap<>();
+                        up.put("containerNo", etCont.getText().toString().trim());
+                        up.put("exportStageStep", spStage.getSelectedItemPosition() + 1);
+                        up.put("status", spStage.getSelectedItem().toString());
+                        FirebaseRepo.db().collection("rfq_orders").document(r.id).update(up).addOnSuccessListener(x -> UiKit.toast(getContext(), "تم التحديث!"));
+                    });
+                    bWa.setOnClickListener(v -> UiKit.openWhatsApp(requireContext(), r.phone, "مرحباً " + r.companyName + " بخصوص طلب " + r.productTitle));
+                    bDel.setOnClickListener(v -> FirebaseRepo.db().collection("rfq_orders").document(r.id).delete().addOnSuccessListener(x -> renderCurrentTab()));
+                    row.addView(bSave); row.addView(bWa); row.addView(bDel);
+                    c.addView(row);
+                    listBox.addView(c);
+                }
+            }
+            @Override public void onError(String e) {}
+        });
+    }
+
+    // 6. Market Prices Admin
+    private void renderMarketAdmin() {
+        LinearLayout form = UiKit.card(requireContext());
+        form.addView(UiKit.heading(requireContext(), "إضافة / تحديث سعر في البورصة اليومية"));
+        EditText etAr = UiKit.textInput(requireContext(), "اسم الخامة بالعربية");
+        EditText etEn = UiKit.textInput(requireContext(), "اسم الخامة بالإنجليزية");
+        EditText etPrice = UiKit.numberInput(requireContext(), "سعر الطن (ج.م)");
+        EditText etUnit = UiKit.textInput(requireContext(), "وحدة القياس"); etUnit.setText("طن صب / معبأ");
+        Spinner spTrend = UiKit.spinner(requireContext(), new String[]{"stable", "up", "down"});
+        EditText etChange = UiKit.textInput(requireContext(), "مقدار التغير (مثال: +200 ج.م أو ثبات)"); etChange.setText("ثبات");
+        Button btnSave = UiKit.goldButton(requireContext(), "نشر في البورصة");
+        form.addView(etAr); form.addView(etEn); form.addView(etPrice); form.addView(etUnit); form.addView(spTrend); form.addView(etChange); form.addView(btnSave);
+        root.addView(form);
+
+        btnSave.setOnClickListener(v -> {
+            double p = FirebaseRepo.num(etPrice.getText().toString(), 0);
+            if (etAr.getText().toString().trim().isEmpty() || p <= 0) return;
+            Map<String, Object> m = new HashMap<>();
+            m.put("nameAr", etAr.getText().toString().trim());
+            m.put("nameEn", etEn.getText().toString().trim());
+            m.put("price", p);
+            m.put("unit", etUnit.getText().toString().trim());
+            m.put("trend", spTrend.getSelectedItem().toString());
+            m.put("change", etChange.getText().toString().trim());
+            m.put("updatedAtLabel", FirebaseRepo.todayDate());
+            m.put("updatedAt", FirebaseRepo.nowIso());
+            FirebaseRepo.db().collection("market_prices").add(m).addOnSuccessListener(x -> { UiKit.toast(getContext(), "تم النشر!"); renderCurrentTab(); });
+        });
+    }
+
+    // 7. Quality Certs Admin
+    private void renderQualityAdmin() {
+        LinearLayout form = UiKit.card(requireContext());
+        form.addView(UiKit.heading(requireContext(), "إضافة شهادة جودة / تحليل معملي"));
+        EditText etTitle = UiKit.textInput(requireContext(), "عنوان الشهادة / المنتج");
+        EditText etCert = UiKit.textInput(requireContext(), "رقم الشهادة (مثال: LAB-EG-2026-884)");
+        EditText etProt = UiKit.textInput(requireContext(), "نسبة البروتين (مثال: 23.4%)");
+        EditText etMoist = UiKit.textInput(requireContext(), "نسبة الرطوبة (مثال: 11.2%)");
+        EditText etEnergy = UiKit.textInput(requireContext(), "الطاقة الممثلة (مثال: 3050 kcal)");
+        EditText etAfla = UiKit.textInput(requireContext(), "السموم الفطرية"); etAfla.setText("< 5 ppb (آمن تماماً)");
+        Button btnSave = UiKit.goldButton(requireContext(), "نشر الشهادة");
+        form.addView(etTitle); form.addView(etCert); form.addView(etProt); form.addView(etMoist); form.addView(etEnergy); form.addView(etAfla); form.addView(btnSave);
+        root.addView(form);
+
+        btnSave.setOnClickListener(v -> {
+            if (etTitle.getText().toString().trim().isEmpty()) return;
+            Map<String, Object> m = new HashMap<>();
+            m.put("title", etTitle.getText().toString().trim());
+            m.put("certNo", etCert.getText().toString().trim());
+            m.put("protein", etProt.getText().toString().trim());
+            m.put("moisture", etMoist.getText().toString().trim());
+            m.put("energy", etEnergy.getText().toString().trim());
+            m.put("aflatoxin", etAfla.getText().toString().trim());
+            m.put("createdAt", FirebaseRepo.nowIso());
+            FirebaseRepo.db().collection("quality_certs").add(m).addOnSuccessListener(x -> { UiKit.toast(getContext(), "تم نشر الشهادة!"); renderCurrentTab(); });
+        });
+    }
+
+    // 8. Admin Live Chat Threads
+    private void renderChatsAdmin() {
+        LinearLayout listBox = new LinearLayout(requireContext());
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(listBox);
+
+        FirebaseRepo.db().collection("chat_threads").limit(50).get().addOnSuccessListener(snap -> {
+            if (!isAdded()) return;
+            if (snap.isEmpty()) listBox.addView(UiKit.subtext(requireContext(), "لا توجد محادثات عملاء حالياً."));
+            for (DocumentSnapshot d : snap.getDocuments()) {
+                String email = FirebaseRepo.str(d.get("userEmail"), d.getId());
+                String lastMsg = FirebaseRepo.str(d.get("lastMsg"), "");
+                String phone = FirebaseRepo.str(d.get("userPhone"), "");
+                LinearLayout c = UiKit.card(requireContext());
+                c.addView(UiKit.label(requireContext(), email + (phone.isEmpty() ? "" : " (" + phone + ")")));
+                c.addView(UiKit.subtext(requireContext(), lastMsg));
+                EditText etReply = UiKit.textInput(requireContext(), "اكتب رد الإدارة للعميل...");
+                Button bReply = UiKit.goldButton(requireContext(), "إرسال الرد");
+                bReply.setOnClickListener(v -> {
+                    String txt = etReply.getText().toString().trim();
+                    if (txt.isEmpty()) return;
+                    String nowIso = FirebaseRepo.nowIso();
+                    String tStr = FirebaseRepo.nowTime();
+                    Map<String, Object> msg = new HashMap<>();
+                    msg.put("userEmail", email); msg.put("userPhone", phone); msg.put("sender", "admin");
+                    msg.put("message", txt); msg.put("timestamp", nowIso); msg.put("createdAt", nowIso); msg.put("date", tStr);
+                    Map<String, Object> th = new HashMap<>();
+                    th.put("lastMsg", txt); th.put("lastSender", "admin"); th.put("lastDateLabel", tStr); th.put("updatedAt", nowIso); th.put("unreadAdmin", false);
+                    FirebaseRepo.db().collection("chats").add(msg);
+                    FirebaseRepo.db().collection("chat_threads").document(email).set(th, SetOptions.merge()).addOnSuccessListener(x -> {
+                        UiKit.toast(getContext(), "تم إرسال الرد!");
+                        renderCurrentTab();
+                    });
+                });
+                c.addView(etReply); c.addView(bReply);
+                listBox.addView(c);
+            }
+        });
+    }
+
+    // 9. Fleet & Vehicles Admin
+    private void renderFleetAdmin() {
+        LinearLayout form = UiKit.card(requireContext());
+        form.addView(UiKit.heading(requireContext(), "إضافة سيارة للأسطول"));
+        EditText etPlate = UiKit.textInput(requireContext(), "رقم اللوحة (مثال: ر و م 1234)");
+        EditText etModel = UiKit.textInput(requireContext(), "النوع والموديل (مثال: ربع نقل / جامبو)");
+        EditText etDriver = UiKit.textInput(requireContext(), "بريد السائق المسؤول");
+        Button btnSave = UiKit.goldButton(requireContext(), "تسجيل السيارة");
+        form.addView(etPlate); form.addView(etModel); form.addView(etDriver); form.addView(btnSave);
+        root.addView(form);
+
+        btnSave.setOnClickListener(v -> {
+            if (etPlate.getText().toString().trim().isEmpty()) return;
+            Map<String, Object> m = new HashMap<>();
+            m.put("plate", etPlate.getText().toString().trim());
+            m.put("model", etModel.getText().toString().trim());
+            m.put("driver", etDriver.getText().toString().trim());
+            m.put("lat", 30.0444); m.put("lng", 31.2357);
+            FirebaseRepo.db().collection("vehicles").add(m).addOnSuccessListener(x -> { UiKit.toast(getContext(), "تم تسجيل السيارة!"); renderCurrentTab(); });
+        });
+
+        LinearLayout listBox = new LinearLayout(requireContext());
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(listBox);
+        FirebaseRepo.fetchVehicles(new FirebaseRepo.DataCallback<List<Models.Vehicle>>() {
+            @Override public void onSuccess(List<Models.Vehicle> list) {
+                if (!isAdded()) return;
+                for (Models.Vehicle v : list) {
+                    LinearLayout c = UiKit.card(requireContext());
+                    c.addView(UiKit.label(requireContext(), v.plate + " (" + v.model + ") • السائق: " + v.driver));
+                    Button bDel = UiKit.coloredButton(requireContext(), "حذف", 0xFFDC2626, 0xFFFFFFFF);
+                    bDel.setOnClickListener(x -> FirebaseRepo.db().collection("vehicles").document(v.id).delete().addOnSuccessListener(z -> renderCurrentTab()));
+                    c.addView(bDel);
+                    listBox.addView(c);
+                }
+            }
+            @Override public void onError(String e) {}
+        });
+    }
+
+    // 10. Broadcast Notifications
+    private void renderNotifsAdmin() {
+        LinearLayout form = UiKit.card(requireContext());
+        form.addView(UiKit.heading(requireContext(), "إرسال إشعار فوري لجميع المستخدمين"));
+        EditText etTitle = UiKit.textInput(requireContext(), "عنوان الإشعار");
+        EditText etBody = UiKit.textInput(requireContext(), "نص الرسالة");
+        Button btnSend = UiKit.goldButton(requireContext(), "إرسال الإشعار الآن");
+        form.addView(etTitle); form.addView(etBody); form.addView(btnSend);
+        root.addView(form);
+
+        btnSend.setOnClickListener(v -> {
+            if (etTitle.getText().toString().trim().isEmpty()) return;
+            Map<String, Object> m = new HashMap<>();
+            m.put("title", etTitle.getText().toString().trim());
+            m.put("body", etBody.getText().toString().trim());
+            m.put("date", FirebaseRepo.todayDate());
+            m.put("read", false);
+            FirebaseRepo.db().collection("notifications").add(m).addOnSuccessListener(x -> {
+                UiKit.toast(getContext(), "تم إرسال الإشعار بنجاح!");
+                etTitle.setText(""); etBody.setText("");
+            });
+        });
+    }
+
+    // 11. Users & Roles Management (Admin Only)
+    private void renderUsersAdmin() {
+        LinearLayout listBox = new LinearLayout(requireContext());
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(listBox);
+
+        String[] roles = {"customer", "driver", "employee", "accountant", "assistant_manager", "admin"};
+        FirebaseRepo.db().collection("users").limit(150).get().addOnSuccessListener(snap -> {
+            if (!isAdded()) return;
+            for (DocumentSnapshot d : snap.getDocuments()) {
+                String email = d.getId();
+                String name = FirebaseRepo.str(d.get("name"), "مستخدم");
+                String role = FirebaseRepo.str(d.get("role"), FirebaseRepo.str(d.get("rol"), "customer"));
+                LinearLayout c = UiKit.card(requireContext());
+                c.addView(UiKit.label(requireContext(), name + " • " + email));
+                c.addView(UiKit.subtext(requireContext(), "الرتبة الحالية: " + role));
+                Spinner spRole = UiKit.spinner(requireContext(), roles);
+                for (int i = 0; i < roles.length; i++) if (roles[i].equals(role)) spRole.setSelection(i);
+                c.addView(spRole);
+                Button bUp = UiKit.emeraldButton(requireContext(), "تحديث الرتبة");
+                bUp.setOnClickListener(v -> {
+                    String nr = spRole.getSelectedItem().toString();
+                    Map<String, Object> up = new HashMap<>();
+                    up.put("role", nr); up.put("rol", nr); up.put("col", nr);
+                    FirebaseRepo.db().collection("users").document(email).set(up, SetOptions.merge())
+                            .addOnSuccessListener(x -> { UiKit.toast(getContext(), "تم تحديث الرتبة!"); renderCurrentTab(); });
+                });
+                c.addView(bUp);
+                listBox.addView(c);
+            }
+        });
+    }
+}

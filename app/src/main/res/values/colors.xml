@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Black Room Pure Obsidian Luxury Palette + Al-Ekhlas Royal Emerald & Gold -->
+    <color name="black_room_bg">#000000</color>
+    <color name="black_room_surface">#0C110E</color>
+    <color name="black_room_card">#121915</color>
+    <color name="black_room_elevated">#19241E</color>
+    <color name="black_room_stroke">#263A2F</color>
+
+    <color name="royal_emerald">#173627</color>
+    <color name="royal_emerald_dark">#0E2319</color>
+    <color name="royal_emerald_light">#23533C</color>
+
+    <color name="royal_gold">#D4AF37</color>
+    <color name="royal_gold_bright">#F0D06B</color>
+    <color name="royal_gold_dim">#8C7221</color>
+    <color name="royal_gold_glass">#24D4AF37</color>
+
+    <color name="text_primary">#F8FAF9</color>
+    <color name="text_secondary">#A7B8AF</color>
+    <color name="text_muted">#708279</color>
+
+    <color name="status_online">#22C55E</color>
+    <color name="status_offline">#F59E0B</color>
+    <color name="status_danger">#EF4444</color>
+    <color name="status_info">#38BDF8</color>
+    <color name="status_whatsapp">#25D366</color>
+    <color name="status_instapay">#8B5CF6</color>
+
+    <color name="white">#FFFFFF</color>
+    <color name="black">#000000</color>
+</resources>

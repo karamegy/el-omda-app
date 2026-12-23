@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <style name="Theme.OmdaBlackRoom" parent="Theme.MaterialComponents.NoActionBar">
+        <item name="colorPrimary">@color/royal_emerald</item>
+        <item name="colorPrimaryVariant">@color/royal_emerald_dark</item>
+        <item name="colorOnPrimary">@color/white</item>
+        <item name="colorSecondary">@color/royal_gold</item>
+        <item name="colorSecondaryVariant">@color/royal_gold_dim</item>
+        <item name="colorOnSecondary">@color/black</item>
+        <item name="android:windowBackground">@color/black_room_bg</item>
+        <item name="android:colorBackground">@color/black_room_bg</item>
+        <item name="colorSurface">@color/black_room_card</item>
+        <item name="colorOnSurface">@color/text_primary</item>
+        <item name="android:statusBarColor">@color/royal_emerald_dark</item>
+        <item name="android:navigationBarColor">@color/black_room_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:forceDarkAllowed" tools:targetApi="q">false</item>
+    </style>
+
+    <style name="Theme.OmdaBlackRoom.Splash" parent="Theme.OmdaBlackRoom">
+        <item name="android:windowBackground">@color/black_room_bg</item>
+        <item name="android:statusBarColor">@color/black_room_bg</item>
+    </style>
+
+    <style name="OmdaInputStyle" parent="Widget.MaterialComponents.TextInputLayout.OutlinedBox">
+        <item name="boxBackgroundColor">@color/black_room_surface</item>
+        <item name="boxStrokeColor">@color/royal_gold</item>
+        <item name="hintTextColor">@color/royal_gold</item>
+        <item name="android:textColorHint">@color/text_muted</item>
+        <item name="boxCornerRadiusTopStart">12dp</item>
+        <item name="boxCornerRadiusTopEnd">12dp</item>
+        <item name="boxCornerRadiusBottomStart">12dp</item>
+        <item name="boxCornerRadiusBottomEnd">12dp</item>
+    </style>
+</resources>
