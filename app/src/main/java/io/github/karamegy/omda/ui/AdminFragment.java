@@ -32,9 +32,12 @@ import com.google.firebase.firestore.SetOptions;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 import io.github.karamegy.omda.R;
 import io.github.karamegy.omda.data.FirebaseRepo;
@@ -321,18 +324,24 @@ public class AdminFragment extends Fragment {
 
                             int verifiedCount = 0;
                             int codUnpaidCount = 0;
+                            int creditCount = 0;
                             double verifiedTotal = 0;
+                            double creditTotal = 0;
                             for (Models.Order order : orders) {
                                 if (order.isVerifiedPaid()) {
                                     verifiedCount++;
                                     verifiedTotal += order.total;
                                 }
                                 if (order.isCodUnpaid()) codUnpaidCount++;
+                                if (order.isCreditOrder()) {
+                                    creditCount++;
+                                    creditTotal += order.total;
+                                }
                             }
                             summaryCard.addView(UiKit.heading(requireContext(), "ملخص الطلبات والمدفوعات"));
                             summaryCard.addView(UiKit.subtext(requireContext(), String.format(Locale.US,
-                                    "إجمالي الطلبات: %d | فواتير مدفوعة ومعتمدة: %d (%,.0f ج.م) | تحويلات معلقة: %d | دفع عند الاستلام غير مسدد: %d",
-                                    orders.size(), verifiedCount, verifiedTotal, pendingTransfers, codUnpaidCount)));
+                                    "إجمالي الطلبات: %d | فواتير مدفوعة ومعتمدة: %d (%,.0f ج.م) | تحويلات معلقة: %d | دفع عند الاستلام غير مسدد: %d | آجل: %d (%,.0f ج.م)",
+                                    orders.size(), verifiedCount, verifiedTotal, pendingTransfers, codUnpaidCount, creditCount, creditTotal)));
 
                             btnExportReport.setOnClickListener(v -> {
                                 List<String> lines = new ArrayList<>();
@@ -453,46 +462,109 @@ public class AdminFragment extends Fragment {
         });
     }
 
-    // 4. Accounting, Credit Payments, Transfer Approvals (InstaPay / Wallet) & Payment Config
+    // 4. Accounting, Credit Ledger & Repayments, Transfer Approvals (InstaPay / Wallet) & Payment Config
     private void renderAccountingAdmin() {
-        LinearLayout summaryCard = UiKit.heroCard(requireContext());
-        summaryCard.addView(UiKit.heading(requireContext(), "ملخص الفواتير والمدفوعات"));
+        final LinearLayout summaryCard = UiKit.heroCard(requireContext());
+        summaryCard.addView(UiKit.heading(requireContext(), "ملخص الفواتير والمدفوعات والآجل"));
         root.addView(summaryCard);
 
-        LinearLayout paidCard = UiKit.card(requireContext());
+        final LinearLayout creditBalancesCard = UiKit.card(requireContext());
+        creditBalancesCard.addView(UiKit.heading(requireContext(), "كشف مديونيات عملاء الآجل"));
+        root.addView(creditBalancesCard);
+
+        final LinearLayout creditOrdersCard = UiKit.card(requireContext());
+        creditOrdersCard.addView(UiKit.heading(requireContext(), "فواتير وطلبات الآجل"));
+        root.addView(creditOrdersCard);
+
+        final LinearLayout paidCard = UiKit.card(requireContext());
         paidCard.addView(UiKit.heading(requireContext(), "سجل الفواتير المدفوعة والمعتمدة"));
         root.addView(paidCard);
 
-        LinearLayout codCard = UiKit.card(requireContext());
+        final LinearLayout codCard = UiKit.card(requireContext());
         codCard.addView(UiKit.heading(requireContext(), "فواتير دفع عند الاستلام (بانتظار تأكيد التحصيل)"));
         root.addView(codCard);
 
-        LinearLayout fallbackCard = UiKit.card(requireContext());
+        final LinearLayout fallbackCard = UiKit.card(requireContext());
         fallbackCard.addView(UiKit.heading(requireContext(), "طلبات التحويل المعلقة غير المرتبطة بسجل تحويل"));
         root.addView(fallbackCard);
 
         LinearLayout trCard = UiKit.card(requireContext());
         trCard.addView(UiKit.heading(requireContext(), "مراجعة تحويلات إنستا باي والمحافظ الإلكترونية"));
-        LinearLayout trList = new LinearLayout(requireContext());
+        final LinearLayout trList = new LinearLayout(requireContext());
         trList.setOrientation(LinearLayout.VERTICAL);
         trCard.addView(trList);
         root.addView(trCard);
 
+        // Prepare Cash Repayment Form for Credit Clients (added below cards, referenced by "تعبئة للسداد" buttons)
+        LinearLayout payForm = UiKit.card(requireContext());
+        payForm.addView(UiKit.heading(requireContext(), "تسجيل دفعة سداد نقدي من عميل آجل"));
+        final EditText etEmail = UiKit.textInput(requireContext(), "البريد الإلكتروني للعميل");
+        final EditText etAmt = UiKit.numberInput(requireContext(), "المبلغ المسدد (ج.م)");
+        final EditText etNote = UiKit.textInput(requireContext(), "ملاحظة / رقم الإيصال");
+        Button btnRec = UiKit.goldButton(requireContext(), "تسجيل الدفعة وخصمها من المديونية");
+        payForm.addView(etEmail); payForm.addView(etAmt); payForm.addView(etNote); payForm.addView(btnRec);
+        root.addView(payForm);
+
+        btnRec.setOnClickListener(v -> {
+            String em = etEmail.getText().toString().trim();
+            double amt = FirebaseRepo.num(etAmt.getText().toString(), 0);
+            if (em.isEmpty() || amt <= 0) {
+                UiKit.toast(getContext(), "أدخل بريد العميل ومبلغاً صحيحاً");
+                return;
+            }
+            Map<String, Object> cp = new HashMap<>();
+            cp.put("clientEmail", em);
+            cp.put("amount", amt);
+            cp.put("note", etNote.getText().toString().trim());
+            cp.put("recordedBy", FirebaseRepo.currentEmail());
+            cp.put("date", FirebaseRepo.todayDate());
+            cp.put("createdAt", FirebaseRepo.nowIso());
+            FirebaseRepo.db().collection("credit_payments").add(cp).addOnSuccessListener(x -> {
+                UiKit.toast(getContext(), "تم تسجيل الدفعة بنجاح!");
+                renderCurrentTab();
+            }).addOnFailureListener(e -> UiKit.toast(getContext(), "تعذر تسجيل الدفعة: " + e.getMessage()));
+        });
+
+        // Payment Accounts Settings (InstaPay & Wallet)
+        LinearLayout cfgCard = UiKit.card(requireContext());
+        cfgCard.addView(UiKit.heading(requireContext(), "إعدادات حسابات استقبال التحويلات"));
+        EditText etIpa = UiKit.textInput(requireContext(), "عنوان إنستا باي (IPA)");
+        etIpa.setText(FirebaseRepo.paymentConfig.instapayIpa);
+        EditText etWallet = UiKit.textInput(requireContext(), "أرقام المحافظ الإلكترونية (كاش)");
+        etWallet.setText(FirebaseRepo.paymentConfig.walletNumbers);
+        Button btnCfg = UiKit.emeraldButton(requireContext(), "حفظ حسابات الاستقبال");
+        cfgCard.addView(etIpa); cfgCard.addView(etWallet); cfgCard.addView(btnCfg);
+        root.addView(cfgCard);
+
+        btnCfg.setOnClickListener(v -> {
+            Map<String, Object> m = new HashMap<>();
+            m.put("instapayIpa", etIpa.getText().toString().trim());
+            m.put("walletNumbers", etWallet.getText().toString().trim());
+            m.put("updatedAt", FirebaseRepo.nowIso());
+            FirebaseRepo.db().collection("app_settings").document("payments_config").set(m, SetOptions.merge())
+                    .addOnSuccessListener(x -> {
+                        FirebaseRepo.paymentConfig.instapayIpa = etIpa.getText().toString().trim();
+                        FirebaseRepo.paymentConfig.walletNumbers = etWallet.getText().toString().trim();
+                        UiKit.toast(getContext(), "تم حفظ إعدادات الحسابات!");
+                    });
+        });
+
+        // Load Transfers, Orders, and Credit Payments
         FirebaseRepo.db().collection("payment_transfers").limit(80).get().addOnSuccessListener(snap -> {
             if (!isAdded()) return;
             if (snap.isEmpty()) trList.addView(UiKit.subtext(requireContext(), "لا توجد تحويلات مسجلة حالياً."));
-            List<DocumentSnapshot> transferDocs = snap.getDocuments();
+            final List<DocumentSnapshot> transferDocs = snap.getDocuments();
             int pendingTransferCount = 0;
             for (DocumentSnapshot transfer : transferDocs) {
                 if ("pending".equals(FirebaseRepo.str(transfer.get("status"), ""))) pendingTransferCount++;
             }
             final int finalPendingTransferCount = pendingTransferCount;
-            for (DocumentSnapshot d : snap.getDocuments()) {
+
+            for (DocumentSnapshot d : transferDocs) {
                 String status = FirebaseRepo.str(d.get("status"), "pending");
                 String email = FirebaseRepo.str(d.get("clientEmail"), "");
                 double amt = FirebaseRepo.num(d.get("amount"), 0);
                 String purpose = FirebaseRepo.str(d.get("purpose"), "order");
-                String orderId = FirebaseRepo.str(d.get("orderId"), "");
                 String refCode = FirebaseRepo.str(d.get("transferRef"), "");
                 String methodLbl = FirebaseRepo.str(d.get("methodLabel"), "");
                 String receiptUrl = FirebaseRepo.str(d.get("receiptUrl"), "");
@@ -535,36 +607,22 @@ public class AdminFragment extends Fragment {
             FirebaseRepo.fetchOrders(null, new FirebaseRepo.DataCallback<List<Models.Order>>() {
                 @Override public void onSuccess(List<Models.Order> orders) {
                     if (!isAdded()) return;
-                    int verifiedCount = 0;
-                    int codCount = 0;
-                    double verifiedTotal = 0;
-                    java.util.Set<String> linkedOrderIds = new java.util.HashSet<>();
-                    for (DocumentSnapshot transfer : transferDocs) {
-                        if ("order".equals(FirebaseRepo.str(transfer.get("purpose"), "order"))) {
-                            String linkedId = FirebaseRepo.str(transfer.get("orderId"), "");
-                            if (!linkedId.isEmpty()) linkedOrderIds.add(linkedId);
-                        }
-                    }
-                    for (Models.Order order : orders) {
-                        if (order.isVerifiedPaid()) {
-                            verifiedCount++;
-                            verifiedTotal += order.total;
-                            addLedgerOrder(paidCard, order, false);
-                        }
-                        if (order.isCodUnpaid()) {
-                            codCount++;
-                            addLedgerOrder(codCard, order, true);
-                        }
-                        if ("pending_verification".equals(order.paymentStatus) && !linkedOrderIds.contains(order.id)) {
-                            addFallbackPaymentOrder(fallbackCard, order);
-                        }
-                    }
-                    if (verifiedCount == 0) paidCard.addView(UiKit.subtext(requireContext(), "لا توجد فواتير مدفوعة ومعتمدة حالياً."));
-                    if (codCount == 0) codCard.addView(UiKit.subtext(requireContext(), "لا توجد فواتير دفع عند الاستلام بانتظار التحصيل."));
-                    if (fallbackCard.getChildCount() == 1) fallbackCard.addView(UiKit.subtext(requireContext(), "لا توجد طلبات تحويل معلقة بدون سجل تحويل."));
-                    summaryCard.addView(UiKit.subtext(requireContext(), String.format(Locale.US,
-                            "إجمالي الطلبات: %d | فواتير مدفوعة ومعتمدة: %d (%,.0f ج.م) | تحويلات معلقة: %d | دفع عند الاستلام غير مسدد: %d",
-                            orders.size(), verifiedCount, verifiedTotal, finalPendingTransferCount, codCount)));
+                    FirebaseRepo.db().collection("credit_payments").limit(300).get()
+                            .addOnSuccessListener(cpSnap -> {
+                                if (!isAdded()) return;
+                                populateAccountingLedgers(summaryCard, creditBalancesCard, creditOrdersCard,
+                                        paidCard, codCard, fallbackCard,
+                                        transferDocs, orders, cpSnap.getDocuments(),
+                                        finalPendingTransferCount, etEmail, etAmt);
+                            })
+                            .addOnFailureListener(cpErr -> {
+                                if (!isAdded()) return;
+                                populateAccountingLedgers(summaryCard, creditBalancesCard, creditOrdersCard,
+                                        paidCard, codCard, fallbackCard,
+                                        transferDocs, orders, new ArrayList<>(),
+                                        finalPendingTransferCount, etEmail, etAmt);
+                                UiKit.toast(getContext(), "تعذر تحميل دفعات الآجل: " + cpErr.getMessage());
+                            });
                 }
                 @Override public void onError(String error) {
                     if (isAdded()) UiKit.toast(getContext(), "تعذر تحميل سجل الفواتير: " + error);
@@ -573,64 +631,185 @@ public class AdminFragment extends Fragment {
         }).addOnFailureListener(e -> {
             if (isAdded()) UiKit.toast(getContext(), "تعذر تحميل التحويلات: " + e.getMessage());
         });
+    }
 
-        // Record Cash Repayment for Credit Client
-        LinearLayout payForm = UiKit.card(requireContext());
-        payForm.addView(UiKit.heading(requireContext(), "تسجيل دفعة سداد نقدي من عميل آجل"));
-        EditText etEmail = UiKit.textInput(requireContext(), "البريد الإلكتروني للعميل");
-        EditText etAmt = UiKit.numberInput(requireContext(), "المبلغ المسدد (ج.م)");
-        EditText etNote = UiKit.textInput(requireContext(), "ملاحظة / رقم الإيصال");
-        Button btnRec = UiKit.goldButton(requireContext(), "تسجيل الدفعة وخصمها من المديونية");
-        payForm.addView(etEmail); payForm.addView(etAmt); payForm.addView(etNote); payForm.addView(btnRec);
-        root.addView(payForm);
+    private void populateAccountingLedgers(LinearLayout summaryCard,
+                                           LinearLayout creditBalancesCard,
+                                           LinearLayout creditOrdersCard,
+                                           LinearLayout paidCard,
+                                           LinearLayout codCard,
+                                           LinearLayout fallbackCard,
+                                           List<DocumentSnapshot> transferDocs,
+                                           List<Models.Order> orders,
+                                           List<DocumentSnapshot> creditPaymentDocs,
+                                           int pendingTransferCount,
+                                           final EditText etEmail,
+                                           final EditText etAmt) {
+        int verifiedCount = 0;
+        int codCount = 0;
+        int creditOrderCount = 0;
+        double verifiedTotal = 0;
+        double totalCreditSales = 0;
+        double totalCreditRepaid = 0;
 
-        btnRec.setOnClickListener(v -> {
-            String em = etEmail.getText().toString().trim();
-            double amt = FirebaseRepo.num(etAmt.getText().toString(), 0);
-            if (em.isEmpty() || amt <= 0) return;
-            Map<String, Object> cp = new HashMap<>();
-            cp.put("clientEmail", em);
-            cp.put("amount", amt);
-            cp.put("note", etNote.getText().toString().trim());
-            cp.put("recordedBy", FirebaseRepo.currentEmail());
-            cp.put("date", FirebaseRepo.todayDate());
-            cp.put("createdAt", FirebaseRepo.nowIso());
-            FirebaseRepo.db().collection("credit_payments").add(cp).addOnSuccessListener(x -> {
-                UiKit.toast(getContext(), "تم تسجيل الدفعة بنجاح!");
-                renderCurrentTab();
-            }).addOnFailureListener(e -> UiKit.toast(getContext(), "تعذر تسجيل الدفعة: " + e.getMessage()));
-        });
+        Set<String> linkedOrderIds = new HashSet<>();
+        for (DocumentSnapshot transfer : transferDocs) {
+            if ("order".equals(FirebaseRepo.str(transfer.get("purpose"), "order"))) {
+                String linkedId = FirebaseRepo.str(transfer.get("orderId"), "");
+                if (!linkedId.isEmpty()) linkedOrderIds.add(linkedId);
+            }
+        }
 
-        // Payment Accounts Settings (InstaPay & Wallet)
-        LinearLayout cfgCard = UiKit.card(requireContext());
-        cfgCard.addView(UiKit.heading(requireContext(), "إعدادات حسابات استقبال التحويلات"));
-        EditText etIpa = UiKit.textInput(requireContext(), "عنوان إنستا باي (IPA)");
-        etIpa.setText(FirebaseRepo.paymentConfig.instapayIpa);
-        EditText etWallet = UiKit.textInput(requireContext(), "أرقام المحافظ الإلكترونية (كاش)");
-        etWallet.setText(FirebaseRepo.paymentConfig.walletNumbers);
-        Button btnCfg = UiKit.emeraldButton(requireContext(), "حفظ حسابات الاستقبال");
-        cfgCard.addView(etIpa); cfgCard.addView(etWallet); cfgCard.addView(btnCfg);
-        root.addView(cfgCard);
+        // Per-client credit ledger maps
+        Map<String, String> displayEmailByKey = new LinkedHashMap<>();
+        Map<String, Double> debitByKey = new HashMap<>();
+        Map<String, Double> paidByKey = new HashMap<>();
+        Map<String, Integer> orderCountByKey = new HashMap<>();
 
-        btnCfg.setOnClickListener(v -> {
-            Map<String, Object> m = new HashMap<>();
-            m.put("instapayIpa", etIpa.getText().toString().trim());
-            m.put("walletNumbers", etWallet.getText().toString().trim());
-            m.put("updatedAt", FirebaseRepo.nowIso());
-            FirebaseRepo.db().collection("app_settings").document("payments_config").set(m, SetOptions.merge())
-                    .addOnSuccessListener(x -> {
-                        FirebaseRepo.paymentConfig.instapayIpa = etIpa.getText().toString().trim();
-                        FirebaseRepo.paymentConfig.walletNumbers = etWallet.getText().toString().trim();
-                        UiKit.toast(getContext(), "تم حفظ إعدادات الحسابات!");
+        for (Models.Order order : orders) {
+            if (order.isVerifiedPaid()) {
+                verifiedCount++;
+                verifiedTotal += order.total;
+                addLedgerOrder(paidCard, order, false);
+            }
+            if (order.isCodUnpaid()) {
+                codCount++;
+                addLedgerOrder(codCard, order, true);
+            }
+            if (order.isCreditOrder()) {
+                creditOrderCount++;
+                totalCreditSales += order.total;
+                addCreditOrder(creditOrdersCard, order, etEmail, etAmt);
+
+                String rawEmail = order.userEmail != null ? order.userEmail.trim() : "";
+                String key = rawEmail.toLowerCase(Locale.ROOT);
+                if (!key.isEmpty()) {
+                    if (!displayEmailByKey.containsKey(key)) displayEmailByKey.put(key, rawEmail);
+                    double prevDebit = debitByKey.containsKey(key) ? debitByKey.get(key) : 0.0;
+                    int prevCnt = orderCountByKey.containsKey(key) ? orderCountByKey.get(key) : 0;
+                    debitByKey.put(key, prevDebit + order.total);
+                    orderCountByKey.put(key, prevCnt + 1);
+                }
+            }
+            if ("pending_verification".equals(order.paymentStatus) && !linkedOrderIds.contains(order.id)) {
+                addFallbackPaymentOrder(fallbackCard, order);
+            }
+        }
+
+        for (DocumentSnapshot cp : creditPaymentDocs) {
+            String rawEmail = FirebaseRepo.str(cp.get("clientEmail"), "").trim();
+            double amt = FirebaseRepo.num(cp.get("amount"), 0);
+            if (amt <= 0) continue;
+            totalCreditRepaid += amt;
+            String key = rawEmail.toLowerCase(Locale.ROOT);
+            if (!key.isEmpty()) {
+                if (!displayEmailByKey.containsKey(key)) displayEmailByKey.put(key, rawEmail);
+                double prevPaid = paidByKey.containsKey(key) ? paidByKey.get(key) : 0.0;
+                paidByKey.put(key, prevPaid + amt);
+            }
+        }
+
+        // Render Per-Client Credit Balances
+        double totalRemainingDebt = 0;
+        if (displayEmailByKey.isEmpty()) {
+            creditBalancesCard.addView(UiKit.subtext(requireContext(), "لا توجد حسابات آجل أو دفعات سداد مسجلة حالياً."));
+        } else {
+            for (Map.Entry<String, String> entry : displayEmailByKey.entrySet()) {
+                final String key = entry.getKey();
+                final String clientEmail = entry.getValue();
+                double debit = debitByKey.containsKey(key) ? debitByKey.get(key) : 0.0;
+                double paid = paidByKey.containsKey(key) ? paidByKey.get(key) : 0.0;
+                int cnt = orderCountByKey.containsKey(key) ? orderCountByKey.get(key) : 0;
+                final double remaining = debit - paid;
+                if (remaining > 0) totalRemainingDebt += remaining;
+
+                LinearLayout c = UiKit.card(requireContext());
+                String badgeTxt;
+                int badgeBg;
+                if (remaining > 0.5) {
+                    badgeTxt = String.format(Locale.US, "مديونية متبقية: %,.0f ج.م", remaining);
+                    badgeBg = 0xFFDC2626;
+                } else if (remaining < -0.5) {
+                    badgeTxt = String.format(Locale.US, "رصيد دائن للعميل: %,.0f ج.م", Math.abs(remaining));
+                    badgeBg = 0xFF1D4ED8;
+                } else {
+                    badgeTxt = "✓ الحساب خالص بالكامل";
+                    badgeBg = 0xFF15803D;
+                }
+                c.addView(UiKit.badge(requireContext(), badgeTxt, badgeBg, 0xFFFFFFFF));
+                c.addView(UiKit.label(requireContext(), clientEmail));
+                c.addView(UiKit.subtext(requireContext(), String.format(Locale.US,
+                        "إجمالي الآجل: %,.0f ج.م (%d فاتورة) | المسدد: %,.0f ج.م",
+                        debit, cnt, paid)));
+
+                if (remaining > 0.5) {
+                    Button bFill = UiKit.goldButton(requireContext(), "تعبئة بيانات العميل للسداد النقدي ↓");
+                    bFill.setOnClickListener(v -> {
+                        etEmail.setText(clientEmail);
+                        etAmt.setText(String.valueOf(Math.round(remaining)));
+                        etAmt.requestFocus();
+                        UiKit.toast(getContext(), "تم تعبئة بريد العميل والمبلغ في نموذج السداد بالأسفل");
                     });
-        });
+                    c.addView(bFill);
+                }
+                creditBalancesCard.addView(c);
+            }
+        }
+
+        if (creditOrderCount == 0) creditOrdersCard.addView(UiKit.subtext(requireContext(), "لا توجد فواتير أو طلبات آجل مسجلة حالياً."));
+        if (verifiedCount == 0) paidCard.addView(UiKit.subtext(requireContext(), "لا توجد فواتير مدفوعة ومعتمدة حالياً."));
+        if (codCount == 0) codCard.addView(UiKit.subtext(requireContext(), "لا توجد فواتير دفع عند الاستلام بانتظار التحصيل."));
+        if (fallbackCard.getChildCount() == 1) fallbackCard.addView(UiKit.subtext(requireContext(), "لا توجد طلبات تحويل معلقة بدون سجل تحويل."));
+
+        summaryCard.addView(UiKit.subtext(requireContext(), String.format(Locale.US,
+                "• إجمالي الطلبات: %d\n• فواتير مدفوعة ومعتمدة: %d (%,.0f ج.م)\n• مبيعات الآجل: %d فاتورة (%,.0f ج.م) | المسدد: %,.0f ج.م | المتبقي: %,.0f ج.م\n• تحويلات معلقة: %d | دفع عند الاستلام غير مسدد: %d",
+                orders.size(), verifiedCount, verifiedTotal,
+                creditOrderCount, totalCreditSales, totalCreditRepaid, totalRemainingDebt,
+                pendingTransferCount, codCount)));
     }
 
     private int paymentBadgeColor(Models.Order order) {
         if (order.isVerifiedPaid()) return 0xFF15803D;
         if (order.isPendingReview()) return 0xFF7C3AED;
         if (order.isRejectedPayment()) return 0xFFDC2626;
+        if (order.isCreditOrder()) return 0xFF1D4ED8;
         return 0xFFB45309;
+    }
+
+    private void addCreditOrder(LinearLayout parent, final Models.Order order, final EditText etEmail, final EditText etAmt) {
+        LinearLayout card = UiKit.card(requireContext());
+        String sid = order.id.length() > 6 ? order.id.substring(0, 6) : order.id;
+        boolean awaitingApproval = "طلب آجل - بانتظار موافقة الإدارة".equals(order.status);
+        card.addView(UiKit.badge(requireContext(),
+                awaitingApproval ? "⏳ طلب آجل — بانتظار موافقة الإدارة" : order.paymentBadgeText(),
+                awaitingApproval ? 0xFFD97706 : 0xFF1D4ED8, 0xFFFFFFFF));
+        card.addView(UiKit.label(requireContext(), "فاتورة آجل #" + sid + " • " + order.userEmail + " • "
+                + String.format(Locale.US, "%,.0f ج.م", order.total)));
+        card.addView(UiKit.subtext(requireContext(), "الحالة: " + order.status + " | التاريخ: " + order.date + " | الهاتف: " + order.phone));
+
+        LinearLayout actions = UiKit.row(requireContext());
+        Button invoice = UiKit.emeraldButton(requireContext(), "الفاتورة QR");
+        invoice.setOnClickListener(v -> showOrderInvoiceDialog(order));
+        actions.addView(invoice);
+
+        Button bRepay = UiKit.coloredButton(requireContext(), "سداد دفعة", 0xFF173627, 0xFFD4AF37);
+        bRepay.setOnClickListener(v -> {
+            etEmail.setText(order.userEmail != null ? order.userEmail : "");
+            etAmt.setText(String.valueOf(Math.round(order.total)));
+            etAmt.requestFocus();
+            UiKit.toast(getContext(), "تم تعبئة بيانات الفاتورة في نموذج السداد بالأسفل");
+        });
+        actions.addView(bRepay);
+        card.addView(actions);
+
+        if (awaitingApproval) {
+            LinearLayout approveRow = UiKit.row(requireContext());
+            Button bApproveCredit = UiKit.coloredButton(requireContext(), "موافقة الإدارة على الآجل", 0xFF15803D, 0xFFFFFFFF);
+            bApproveCredit.setOnClickListener(v -> approveCreditOrder(order, bApproveCredit));
+            approveRow.addView(bApproveCredit);
+            card.addView(approveRow);
+        }
+        parent.addView(card);
     }
 
     private void addLedgerOrder(LinearLayout parent, Models.Order order, boolean codUnpaid) {
