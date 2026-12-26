@@ -11,6 +11,7 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -192,6 +193,12 @@ public class DriverFragment extends Fragment {
             card.addView(UiKit.badge(requireContext(), String.format(Locale.US, "شحنة #%s • تبعد %.1f كم • %s", sid, km, o.assignedVehicle), 0xFF173627, 0xFFD4AF37));
             card.addView(UiKit.label(requireContext(), "العميل: " + o.userEmail + " | هاتف: " + o.phone));
             card.addView(UiKit.subtext(requireContext(), String.format(Locale.US, "الإجمالي: %,.0f ج.م (%s) • %d صنف", o.total, o.paymentType, o.items.size())));
+            if (o.isCodUnpaid()) {
+                card.addView(UiKit.badge(requireContext(),
+                        String.format(Locale.US, "تحصيل نقدية عند الاستلام: %,.0f ج.م", o.total), 0xFFB45309, 0xFFFFFFFF));
+            } else if (o.isVerifiedPaid()) {
+                card.addView(UiKit.badge(requireContext(), "✓ مدفوع ومعتمد مسبقاً", 0xFF15803D, 0xFFFFFFFF));
+            }
 
             LinearLayout btns = UiKit.row(requireContext());
             Button bNav = UiKit.coloredButton(requireContext(), "ملاحة GPS", 0xFF0284C7, 0xFFFFFFFF);
@@ -199,7 +206,7 @@ public class DriverFragment extends Fragment {
             Button bPod = UiKit.coloredButton(requireContext(), "توقيع POD", 0xFFD4AF37, 0xFF000000);
             bNav.setOnClickListener(v -> UiKit.openGoogleMapsNav(requireContext(), o.lat, o.lng));
             bCall.setOnClickListener(v -> UiKit.openDialer(requireContext(), o.phone));
-            bPod.setOnClickListener(v -> openPodSignatureDialog(o.id));
+            bPod.setOnClickListener(v -> openPodSignatureDialog(o));
             btns.addView(bNav); btns.addView(bCall); btns.addView(bPod);
             card.addView(btns);
             root.addView(card);
@@ -228,7 +235,7 @@ public class DriverFragment extends Fragment {
         } catch (SecurityException ignored) {}
     }
 
-    private void openPodSignatureDialog(String orderId) {
+    private void openPodSignatureDialog(Models.Order order) {
         ScrollView sv = new ScrollView(requireContext());
         sv.setBackgroundColor(ContextCompat.getColor(requireContext(), R.color.black_room_card));
         LinearLayout box = new LinearLayout(requireContext());
@@ -238,6 +245,12 @@ public class DriverFragment extends Fragment {
 
         box.addView(UiKit.heading(requireContext(), "إثبات التسليم والتوقيع الإلكتروني (POD)"));
         EditText etRec = UiKit.textInput(requireContext(), "اسم المستلم بالمزرعة / المخزن");
+        CheckBox cbCashReceived = null;
+        if (order.isCodUnpaid()) {
+            cbCashReceived = new CheckBox(requireContext());
+            cbCashReceived.setText("تم استلام كامل المبلغ النقدي (" + String.format(Locale.US, "%,.0f", order.total) + " ج.م)");
+            box.addView(cbCashReceived);
+        }
         SignaturePadView pad = new SignaturePadView(requireContext());
         pad.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiKit.dp(requireContext(), 190)));
         Button bClear = UiKit.coloredButton(requireContext(), "مسح التوقيع", 0xFFDC2626, 0xFFFFFFFF);
@@ -252,6 +265,7 @@ public class DriverFragment extends Fragment {
         sv.addView(box);
 
         AlertDialog dlg = new AlertDialog.Builder(requireContext()).setView(sv).create();
+        CheckBox cashReceivedCheckBox = cbCashReceived;
         bConfirm.setOnClickListener(v -> {
             String rec = etRec.getText().toString().trim();
             if (rec.isEmpty() || !pad.hasSigned()) {
@@ -259,17 +273,30 @@ public class DriverFragment extends Fragment {
                 return;
             }
             Map<String, Object> up = new HashMap<>();
-            up.put("status", "تم التسليم بنجاح");
+            boolean codUnpaid = order.isCodUnpaid();
+            boolean cashReceived = cashReceivedCheckBox != null && cashReceivedCheckBox.isChecked();
+            up.put("status", codUnpaid
+                    ? (cashReceived ? "تم التسليم (النقدية مع السائق - بانتظار التوريد)" : "تم التسليم (لم يُحصّل النقدي بعد)")
+                    : "تم التسليم بنجاح");
+            if (codUnpaid) {
+                up.put("driverCashCollected", cashReceived);
+                up.put("driverCashAmount", cashReceived ? order.total : 0);
+            }
             up.put("podRecipient", rec);
             up.put("podSignature", pad.toDataUrlPng());
             up.put("podTimestamp", FirebaseRepo.nowIso());
             up.put("deliveredAt", FirebaseRepo.nowIso());
             up.put("deliveredBy", FirebaseRepo.currentEmail());
-            FirebaseRepo.db().collection("orders").document(orderId).update(up)
+            bConfirm.setEnabled(false);
+            FirebaseRepo.db().collection("orders").document(order.id).update(up)
                     .addOnSuccessListener(x -> {
                         dlg.dismiss();
                         UiKit.toast(getContext(), "تم اعتماد التوقيع وإغلاق الشحنة بنجاح!");
                         load();
+                    })
+                    .addOnFailureListener(error -> {
+                        bConfirm.setEnabled(true);
+                        UiKit.toast(getContext(), "تعذر حفظ إثبات التسليم: " + error.getMessage());
                     });
         });
         dlg.show();

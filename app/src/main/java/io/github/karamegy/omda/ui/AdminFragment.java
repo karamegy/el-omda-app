@@ -296,6 +296,8 @@ public class AdminFragment extends Fragment {
         bar.addView(btnRatings);
         root.addView(bar);
 
+        LinearLayout summaryCard = UiKit.heroCard(requireContext());
+        root.addView(summaryCard);
         LinearLayout listBox = new LinearLayout(requireContext());
         listBox.setOrientation(LinearLayout.VERTICAL);
         root.addView(listBox);
@@ -305,56 +307,134 @@ public class AdminFragment extends Fragment {
                 FirebaseRepo.fetchOrders(null, new FirebaseRepo.DataCallback<List<Models.Order>>() {
                     @Override public void onSuccess(List<Models.Order> orders) {
                         if (!isAdded()) return;
-                        btnExportReport.setOnClickListener(v -> {
-                            List<String> lines = new ArrayList<>();
-                            double sum = 0;
-                            for (Models.Order o : orders) {
-                                sum += o.total;
-                                String sid = o.id.length() > 6 ? o.id.substring(0, 6) : o.id;
-                                lines.add("#" + sid + " | " + o.userEmail + " | " + String.format(Locale.US, "%,.0f ج.م", o.total) + " | " + o.status);
+                        FirebaseRepo.db().collection("payment_transfers").limit(120).get().addOnSuccessListener(transferSnap -> {
+                            if (!isAdded()) return;
+                            Map<String, DocumentSnapshot> transfersByOrderId = new HashMap<>();
+                            int pendingTransfers = 0;
+                            for (DocumentSnapshot transfer : transferSnap.getDocuments()) {
+                                if ("pending".equals(FirebaseRepo.str(transfer.get("status"), ""))) pendingTransfers++;
+                                if ("order".equals(FirebaseRepo.str(transfer.get("purpose"), "order"))) {
+                                    String orderId = FirebaseRepo.str(transfer.get("orderId"), "");
+                                    if (!orderId.isEmpty()) transfersByOrderId.put(orderId, transfer);
+                                }
                             }
-                            Bitmap bmp = QrPdfHelper.renderTableReportBitmap("تقرير الطلبات والمبيعات", "إجمالي: " + String.format(Locale.US, "%,.0f ج.م", sum), lines, false);
-                            QrPdfHelper.shareBitmapAsPdf(requireContext(), bmp, "Omda_Orders_Report_A4", "تقرير الطلبات", false);
-                        });
 
-                        String[] vPlates = new String[vehs.size() + 1];
-                        vPlates[0] = "اختر سيارة الأسطول";
-                        for (int i = 0; i < vehs.size(); i++) vPlates[i + 1] = vehs.get(i).plate;
+                            int verifiedCount = 0;
+                            int codUnpaidCount = 0;
+                            double verifiedTotal = 0;
+                            for (Models.Order order : orders) {
+                                if (order.isVerifiedPaid()) {
+                                    verifiedCount++;
+                                    verifiedTotal += order.total;
+                                }
+                                if (order.isCodUnpaid()) codUnpaidCount++;
+                            }
+                            summaryCard.addView(UiKit.heading(requireContext(), "ملخص الطلبات والمدفوعات"));
+                            summaryCard.addView(UiKit.subtext(requireContext(), String.format(Locale.US,
+                                    "إجمالي الطلبات: %d | فواتير مدفوعة ومعتمدة: %d (%,.0f ج.م) | تحويلات معلقة: %d | دفع عند الاستلام غير مسدد: %d",
+                                    orders.size(), verifiedCount, verifiedTotal, pendingTransfers, codUnpaidCount)));
 
-                        for (Models.Order o : orders) {
-                            LinearLayout c = UiKit.card(requireContext());
-                            String sid = o.id.length() > 6 ? o.id.substring(0, 6) : o.id;
-                            c.addView(UiKit.label(requireContext(), "طلب #" + sid + " • " + o.userEmail + " • " + String.format(Locale.US, "%,.0f ج.م", o.total)));
-                            c.addView(UiKit.subtext(requireContext(), "الحالة: " + o.status + " | الدفع: " + o.paymentType + " | السيارة: " + o.assignedVehicle));
-                            Spinner spVeh = UiKit.spinner(requireContext(), vPlates);
-                            c.addView(spVeh);
-                            LinearLayout btns = UiKit.row(requireContext());
-                            Button bAssign = UiKit.coloredButton(requireContext(), "تعيين سيارة", 0xFF173627, 0xFFD4AF37);
-                            Button bDone = UiKit.coloredButton(requireContext(), "تم التسليم", 0xFF15803D, 0xFFFFFFFF);
-                            Button bDel = UiKit.coloredButton(requireContext(), "حذف", 0xFFDC2626, 0xFFFFFFFF);
-
-                            bAssign.setOnClickListener(x -> {
-                                int idx = spVeh.getSelectedItemPosition();
-                                if (idx <= 0) { UiKit.toast(getContext(), "اختر سيارة من القائمة أولاً"); return; }
-                                Models.Vehicle sel = vehs.get(idx - 1);
-                                Map<String, Object> up = new HashMap<>();
-                                up.put("assignedVehicle", sel.plate);
-                                up.put("assignedDriver", sel.driver);
-                                up.put("status", "جاري التوصيل عبر سيارة (" + sel.plate + ")");
-                                FirebaseRepo.db().collection("orders").document(o.id).update(up).addOnSuccessListener(v -> renderCurrentTab());
+                            btnExportReport.setOnClickListener(v -> {
+                                List<String> lines = new ArrayList<>();
+                                double sum = 0;
+                                for (Models.Order o : orders) {
+                                    sum += o.total;
+                                    String sid = o.id.length() > 6 ? o.id.substring(0, 6) : o.id;
+                                    lines.add("#" + sid + " | " + o.userEmail + " | " + String.format(Locale.US, "%,.0f ج.م", o.total) + " | " + o.status);
+                                }
+                                Bitmap bmp = QrPdfHelper.renderTableReportBitmap("تقرير الطلبات والمبيعات", "إجمالي: " + String.format(Locale.US, "%,.0f ج.م", sum), lines, false);
+                                QrPdfHelper.shareBitmapAsPdf(requireContext(), bmp, "Omda_Orders_Report_A4", "تقرير الطلبات", false);
                             });
-                            bDone.setOnClickListener(x -> FirebaseRepo.db().collection("orders").document(o.id).update("status", "تم التسليم بنجاح").addOnSuccessListener(v -> renderCurrentTab()));
-                            bDel.setOnClickListener(x -> FirebaseRepo.db().collection("orders").document(o.id).delete().addOnSuccessListener(v -> renderCurrentTab()));
 
-                            btns.addView(bAssign); btns.addView(bDone); btns.addView(bDel);
-                            c.addView(btns);
-                            listBox.addView(c);
-                        }
+                            String[] vPlates = new String[vehs.size() + 1];
+                            vPlates[0] = "اختر سيارة الأسطول";
+                            for (int i = 0; i < vehs.size(); i++) vPlates[i + 1] = vehs.get(i).plate;
+
+                            for (Models.Order o : orders) {
+                                LinearLayout c = UiKit.card(requireContext());
+                                String sid = o.id.length() > 6 ? o.id.substring(0, 6) : o.id;
+                                c.addView(UiKit.label(requireContext(), "طلب #" + sid + " • " + o.userEmail + " • " + String.format(Locale.US, "%,.0f ج.م", o.total)));
+                                c.addView(UiKit.subtext(requireContext(), "الحالة: " + o.status + " | الدفع: " + o.paymentType + " | السيارة: " + o.assignedVehicle));
+                                c.addView(UiKit.badge(requireContext(), o.paymentBadgeText(), paymentBadgeColor(o), 0xFFFFFFFF));
+                                if (!o.transferRef.isEmpty()) c.addView(UiKit.subtext(requireContext(), "مرجع التحويل: " + o.transferRef));
+                                if (!o.rejectionReason.isEmpty()) c.addView(UiKit.subtext(requireContext(), "سبب الرفض: " + o.rejectionReason));
+                                Spinner spVeh = UiKit.spinner(requireContext(), vPlates);
+                                c.addView(spVeh);
+
+                                LinearLayout paymentBtns = UiKit.row(requireContext());
+                                Button bInvoice = UiKit.emeraldButton(requireContext(), "الفاتورة QR");
+                                bInvoice.setOnClickListener(v -> showOrderInvoiceDialog(o));
+                                paymentBtns.addView(bInvoice);
+                                addReceiptButton(paymentBtns, o.receiptUrl);
+                                c.addView(paymentBtns);
+                                LinearLayout reviewBtns = UiKit.row(requireContext());
+                                if (o.isCreditOrder() && "طلب آجل - بانتظار موافقة الإدارة".equals(o.status)) {
+                                    Button bApproveCredit = UiKit.coloredButton(requireContext(), "موافقة الآجل", 0xFF15803D, 0xFFFFFFFF);
+                                    bApproveCredit.setOnClickListener(v -> approveCreditOrder(o, bApproveCredit));
+                                    reviewBtns.addView(bApproveCredit);
+                                } else if (o.isPendingReview()) {
+                                    Button bApprove = UiKit.coloredButton(requireContext(),
+                                            o.isElectronicTransfer() ? "اعتماد التحويل" : "تأكيد الدفع", 0xFF15803D, 0xFFFFFFFF);
+                                    bApprove.setOnClickListener(v -> approvePayment(transfersByOrderId.get(o.id), o, bApprove));
+                                    reviewBtns.addView(bApprove);
+                                    Button bReject = UiKit.coloredButton(requireContext(), "رفض", 0xFFDC2626, 0xFFFFFFFF);
+                                    bReject.setOnClickListener(v -> promptPaymentRejection(transfersByOrderId.get(o.id), o, bReject));
+                                    reviewBtns.addView(bReject);
+                                } else if (o.isCodUnpaid()) {
+                                    Button bConfirmCash = UiKit.coloredButton(requireContext(), "تأكيد الدفع", 0xFF15803D, 0xFFFFFFFF);
+                                    bConfirmCash.setOnClickListener(v -> confirmCodPayment(o, bConfirmCash));
+                                    reviewBtns.addView(bConfirmCash);
+                                }
+                                if (reviewBtns.getChildCount() > 0) c.addView(reviewBtns);
+
+                                LinearLayout btns = UiKit.row(requireContext());
+                                Button bAssign = UiKit.coloredButton(requireContext(), "تعيين سيارة", 0xFF173627, 0xFFD4AF37);
+                                Button bDone = UiKit.coloredButton(requireContext(), "تم التسليم", 0xFF15803D, 0xFFFFFFFF);
+                                Button bDel = UiKit.coloredButton(requireContext(), "حذف", 0xFFDC2626, 0xFFFFFFFF);
+
+                                bAssign.setOnClickListener(x -> {
+                                    if (o.isPendingReview() || o.isRejectedPayment()) {
+                                        new AlertDialog.Builder(requireContext())
+                                                .setTitle("تعذر تعيين السيارة")
+                                                .setMessage(o.isRejectedPayment()
+                                                        ? "تم رفض إثبات الدفع. راجع سبب الرفض قبل إسناد السيارة."
+                                                        : "يجب اعتماد الدفع أو موافقة الآجل قبل إسناد السيارة.")
+                                                .setPositiveButton("حسناً", null).show();
+                                        return;
+                                    }
+                                    int idx = spVeh.getSelectedItemPosition();
+                                    if (idx <= 0) { UiKit.toast(getContext(), "اختر سيارة من القائمة أولاً"); return; }
+                                    Models.Vehicle sel = vehs.get(idx - 1);
+                                    Map<String, Object> up = new HashMap<>();
+                                    up.put("assignedVehicle", sel.plate);
+                                    up.put("assignedDriver", sel.driver);
+                                    up.put("status", "جاري التوصيل عبر سيارة (" + sel.plate + ")");
+                                    FirebaseRepo.db().collection("orders").document(o.id).update(up)
+                                            .addOnSuccessListener(v -> renderCurrentTab())
+                                            .addOnFailureListener(e -> UiKit.toast(getContext(), "تعذر تعيين السيارة: " + e.getMessage()));
+                                });
+                                bDone.setOnClickListener(x -> {
+                                    if (o.isCodUnpaid()) {
+                                        confirmCodDelivery(o, bDone);
+                                    } else {
+                                        FirebaseRepo.db().collection("orders").document(o.id).update("status", "تم التسليم بنجاح")
+                                                .addOnSuccessListener(v -> renderCurrentTab())
+                                                .addOnFailureListener(e -> UiKit.toast(getContext(), "تعذر تحديث حالة التسليم: " + e.getMessage()));
+                                    }
+                                });
+                                bDel.setOnClickListener(x -> FirebaseRepo.db().collection("orders").document(o.id).delete()
+                                        .addOnSuccessListener(v -> renderCurrentTab())
+                                        .addOnFailureListener(e -> UiKit.toast(getContext(), "تعذر حذف الطلب: " + e.getMessage())));
+                                btns.addView(bAssign); btns.addView(bDone); btns.addView(bDel);
+                                c.addView(btns);
+                                listBox.addView(c);
+                            }
+                        }).addOnFailureListener(e -> UiKit.toast(getContext(), "تعذر تحميل التحويلات: " + e.getMessage()));
                     }
-                    @Override public void onError(String e) {}
+                    @Override public void onError(String e) { UiKit.toast(getContext(), "تعذر تحميل الطلبات: " + e); }
                 });
             }
-            @Override public void onError(String e) {}
+            @Override public void onError(String e) { UiKit.toast(getContext(), "تعذر تحميل الأسطول: " + e); }
         });
 
         btnRatings.setOnClickListener(v -> {
@@ -375,7 +455,22 @@ public class AdminFragment extends Fragment {
 
     // 4. Accounting, Credit Payments, Transfer Approvals (InstaPay / Wallet) & Payment Config
     private void renderAccountingAdmin() {
-        // Pending Transfers Review Queue
+        LinearLayout summaryCard = UiKit.heroCard(requireContext());
+        summaryCard.addView(UiKit.heading(requireContext(), "ملخص الفواتير والمدفوعات"));
+        root.addView(summaryCard);
+
+        LinearLayout paidCard = UiKit.card(requireContext());
+        paidCard.addView(UiKit.heading(requireContext(), "سجل الفواتير المدفوعة والمعتمدة"));
+        root.addView(paidCard);
+
+        LinearLayout codCard = UiKit.card(requireContext());
+        codCard.addView(UiKit.heading(requireContext(), "فواتير دفع عند الاستلام (بانتظار تأكيد التحصيل)"));
+        root.addView(codCard);
+
+        LinearLayout fallbackCard = UiKit.card(requireContext());
+        fallbackCard.addView(UiKit.heading(requireContext(), "طلبات التحويل المعلقة غير المرتبطة بسجل تحويل"));
+        root.addView(fallbackCard);
+
         LinearLayout trCard = UiKit.card(requireContext());
         trCard.addView(UiKit.heading(requireContext(), "مراجعة تحويلات إنستا باي والمحافظ الإلكترونية"));
         LinearLayout trList = new LinearLayout(requireContext());
@@ -386,6 +481,11 @@ public class AdminFragment extends Fragment {
         FirebaseRepo.db().collection("payment_transfers").limit(80).get().addOnSuccessListener(snap -> {
             if (!isAdded()) return;
             if (snap.isEmpty()) trList.addView(UiKit.subtext(requireContext(), "لا توجد تحويلات مسجلة حالياً."));
+            List<DocumentSnapshot> transferDocs = snap.getDocuments();
+            int pendingTransferCount = 0;
+            for (DocumentSnapshot transfer : transferDocs) {
+                if ("pending".equals(FirebaseRepo.str(transfer.get("status"), ""))) pendingTransferCount++;
+            }
             for (DocumentSnapshot d : snap.getDocuments()) {
                 String status = FirebaseRepo.str(d.get("status"), "pending");
                 String email = FirebaseRepo.str(d.get("clientEmail"), "");
@@ -420,27 +520,8 @@ public class AdminFragment extends Fragment {
                 if ("pending".equals(status)) {
                     Button bOk = UiKit.coloredButton(requireContext(), "تأكيد الاستلام", 0xFF15803D, 0xFFFFFFFF);
                     Button bRej = UiKit.coloredButton(requireContext(), "رفض", 0xFFDC2626, 0xFFFFFFFF);
-                    bOk.setOnClickListener(v -> {
-                        if ("order".equals(purpose) && !orderId.isEmpty()) {
-                            Map<String, Object> oUp = new HashMap<>();
-                            oUp.put("status", "مدفوع (تم تأكيد التحويل) - قيد الشحن");
-                            oUp.put("paymentStatus", "verified");
-                            FirebaseRepo.db().collection("orders").document(orderId).update(oUp);
-                        } else if ("credit_repayment".equals(purpose)) {
-                            Map<String, Object> cp = new HashMap<>();
-                            cp.put("clientEmail", email);
-                            cp.put("amount", amt);
-                            cp.put("note", methodLbl + " معتمد - مرجع: " + refCode);
-                            cp.put("recordedBy", FirebaseRepo.currentEmail());
-                            cp.put("date", FirebaseRepo.todayDate());
-                            cp.put("createdAt", FirebaseRepo.nowIso());
-                            FirebaseRepo.db().collection("credit_payments").add(cp);
-                        }
-                        FirebaseRepo.db().collection("payment_transfers").document(d.getId()).update("status", "approved")
-                                .addOnSuccessListener(x -> renderCurrentTab());
-                    });
-                    bRej.setOnClickListener(v -> FirebaseRepo.db().collection("payment_transfers").document(d.getId()).update("status", "rejected")
-                            .addOnSuccessListener(x -> renderCurrentTab()));
+                    bOk.setOnClickListener(v -> approvePayment(d, null, bOk));
+                    bRej.setOnClickListener(v -> promptPaymentRejection(d, null, bRej));
                     row.addView(bOk); row.addView(bRej);
                 }
                 Button bDel = UiKit.coloredButton(requireContext(), "حذف", 0xFF991B1B, 0xFFFFFFFF);
@@ -449,6 +530,47 @@ public class AdminFragment extends Fragment {
                 c.addView(row);
                 trList.addView(c);
             }
+
+            FirebaseRepo.fetchOrders(null, new FirebaseRepo.DataCallback<List<Models.Order>>() {
+                @Override public void onSuccess(List<Models.Order> orders) {
+                    if (!isAdded()) return;
+                    int verifiedCount = 0;
+                    int codCount = 0;
+                    double verifiedTotal = 0;
+                    java.util.Set<String> linkedOrderIds = new java.util.HashSet<>();
+                    for (DocumentSnapshot transfer : transferDocs) {
+                        if ("order".equals(FirebaseRepo.str(transfer.get("purpose"), "order"))) {
+                            String linkedId = FirebaseRepo.str(transfer.get("orderId"), "");
+                            if (!linkedId.isEmpty()) linkedOrderIds.add(linkedId);
+                        }
+                    }
+                    for (Models.Order order : orders) {
+                        if (order.isVerifiedPaid()) {
+                            verifiedCount++;
+                            verifiedTotal += order.total;
+                            addLedgerOrder(paidCard, order, false);
+                        }
+                        if (order.isCodUnpaid()) {
+                            codCount++;
+                            addLedgerOrder(codCard, order, true);
+                        }
+                        if ("pending_verification".equals(order.paymentStatus) && !linkedOrderIds.contains(order.id)) {
+                            addFallbackPaymentOrder(fallbackCard, order);
+                        }
+                    }
+                    if (verifiedCount == 0) paidCard.addView(UiKit.subtext(requireContext(), "لا توجد فواتير مدفوعة ومعتمدة حالياً."));
+                    if (codCount == 0) codCard.addView(UiKit.subtext(requireContext(), "لا توجد فواتير دفع عند الاستلام بانتظار التحصيل."));
+                    if (fallbackCard.getChildCount() == 1) fallbackCard.addView(UiKit.subtext(requireContext(), "لا توجد طلبات تحويل معلقة بدون سجل تحويل."));
+                    summaryCard.addView(UiKit.subtext(requireContext(), String.format(Locale.US,
+                            "إجمالي الطلبات: %d | فواتير مدفوعة ومعتمدة: %d (%,.0f ج.م) | تحويلات معلقة: %d | دفع عند الاستلام غير مسدد: %d",
+                            orders.size(), verifiedCount, verifiedTotal, pendingTransferCount, codCount)));
+                }
+                @Override public void onError(String error) {
+                    if (isAdded()) UiKit.toast(getContext(), "تعذر تحميل سجل الفواتير: " + error);
+                }
+            });
+        }).addOnFailureListener(e -> {
+            if (isAdded()) UiKit.toast(getContext(), "تعذر تحميل التحويلات: " + e.getMessage());
         });
 
         // Record Cash Repayment for Credit Client
@@ -475,7 +597,7 @@ public class AdminFragment extends Fragment {
             FirebaseRepo.db().collection("credit_payments").add(cp).addOnSuccessListener(x -> {
                 UiKit.toast(getContext(), "تم تسجيل الدفعة بنجاح!");
                 renderCurrentTab();
-            });
+            }).addOnFailureListener(e -> UiKit.toast(getContext(), "تعذر تسجيل الدفعة: " + e.getMessage()));
         });
 
         // Payment Accounts Settings (InstaPay & Wallet)
@@ -501,6 +623,323 @@ public class AdminFragment extends Fragment {
                         UiKit.toast(getContext(), "تم حفظ إعدادات الحسابات!");
                     });
         });
+    }
+
+    private int paymentBadgeColor(Models.Order order) {
+        if (order.isVerifiedPaid()) return 0xFF15803D;
+        if (order.isPendingReview()) return 0xFF7C3AED;
+        if (order.isRejectedPayment()) return 0xFFDC2626;
+        return 0xFFB45309;
+    }
+
+    private void addLedgerOrder(LinearLayout parent, Models.Order order, boolean codUnpaid) {
+        LinearLayout card = UiKit.card(requireContext());
+        String sid = order.id.length() > 6 ? order.id.substring(0, 6) : order.id;
+        card.addView(UiKit.label(requireContext(), "#" + sid + " • " + order.userEmail + " • "
+                + String.format(Locale.US, "%,.0f ج.م", order.total)));
+        card.addView(UiKit.subtext(requireContext(), order.status + " | " + order.paymentType));
+        card.addView(UiKit.badge(requireContext(), order.paymentBadgeText(), paymentBadgeColor(order), 0xFFFFFFFF));
+        if (!order.transferRef.isEmpty()) card.addView(UiKit.subtext(requireContext(), "مرجع التحويل: " + order.transferRef));
+        if (!order.rejectionReason.isEmpty()) card.addView(UiKit.subtext(requireContext(), "سبب الرفض: " + order.rejectionReason));
+        LinearLayout actions = UiKit.row(requireContext());
+        Button invoice = UiKit.emeraldButton(requireContext(), "الفاتورة QR");
+        invoice.setOnClickListener(v -> showOrderInvoiceDialog(order));
+        actions.addView(invoice);
+        addReceiptButton(actions, order.receiptUrl);
+        card.addView(actions);
+        if (codUnpaid) {
+            LinearLayout paymentActions = UiKit.row(requireContext());
+            Button confirmCash = UiKit.coloredButton(requireContext(), "تأكيد استلام النقدية", 0xFF15803D, 0xFFFFFFFF);
+            confirmCash.setOnClickListener(v -> confirmCodPayment(order, confirmCash));
+            paymentActions.addView(confirmCash);
+            card.addView(paymentActions);
+        }
+        parent.addView(card);
+    }
+
+    private void addFallbackPaymentOrder(LinearLayout parent, Models.Order order) {
+        LinearLayout card = UiKit.card(requireContext());
+        String sid = order.id.length() > 6 ? order.id.substring(0, 6) : order.id;
+        card.addView(UiKit.label(requireContext(), "طلب #" + sid + " • " + order.userEmail + " • "
+                + String.format(Locale.US, "%,.0f ج.م", order.total)));
+        card.addView(UiKit.badge(requireContext(), order.paymentBadgeText(), paymentBadgeColor(order), 0xFFFFFFFF));
+        if (!order.transferRef.isEmpty()) card.addView(UiKit.subtext(requireContext(), "مرجع التحويل: " + order.transferRef));
+        LinearLayout actions = UiKit.row(requireContext());
+        Button invoice = UiKit.emeraldButton(requireContext(), "الفاتورة QR");
+        invoice.setOnClickListener(v -> showOrderInvoiceDialog(order));
+        actions.addView(invoice);
+        addReceiptButton(actions, order.receiptUrl);
+        card.addView(actions);
+        LinearLayout reviewActions = UiKit.row(requireContext());
+        Button approve = UiKit.coloredButton(requireContext(), "اعتماد التحويل", 0xFF15803D, 0xFFFFFFFF);
+        approve.setOnClickListener(v -> approvePayment(null, order, approve));
+        reviewActions.addView(approve);
+        Button reject = UiKit.coloredButton(requireContext(), "رفض", 0xFFDC2626, 0xFFFFFFFF);
+        reject.setOnClickListener(v -> promptPaymentRejection(null, order, reject));
+        reviewActions.addView(reject);
+        card.addView(reviewActions);
+        parent.addView(card);
+    }
+
+    private void addReceiptButton(LinearLayout actions, String receiptUrl) {
+        if (receiptUrl == null || receiptUrl.isEmpty()) return;
+        Button receipt = UiKit.emeraldButton(requireContext(), "الإيصال");
+        receipt.setOnClickListener(v -> {
+            ImageView image = new ImageView(requireContext());
+            image.setAdjustViewBounds(true);
+            image.setPadding(16, 16, 16, 16);
+            UiKit.loadImage(image, receiptUrl);
+            new AlertDialog.Builder(requireContext())
+                    .setTitle("إيصال التحويل")
+                    .setView(image)
+                    .setPositiveButton("إغلاق", null)
+                    .show();
+        });
+        actions.addView(receipt);
+    }
+
+    private void showOrderInvoiceDialog(Models.Order order) {
+        ImageView preview = new ImageView(requireContext());
+        preview.setAdjustViewBounds(true);
+        preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        preview.setImageBitmap(QrPdfHelper.renderInvoiceBitmap(order, false));
+        preview.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, UiKit.dp(requireContext(), 440)));
+        AlertDialog dialog = new AlertDialog.Builder(requireContext())
+                .setTitle("معاينة الفاتورة QR")
+                .setView(preview)
+                .setPositiveButton("مشاركة A4", null)
+                .setNegativeButton("مشاركة A5", null)
+                .setNeutralButton("إغلاق", null)
+                .create();
+        dialog.setOnShowListener(ignored -> {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v ->
+                    QrPdfHelper.shareBitmapAsPdf(requireContext(), QrPdfHelper.renderInvoiceBitmap(order, false),
+                            "Omda_Invoice_A4_" + order.id, "فاتورة الطلب A4", false));
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v ->
+                    QrPdfHelper.shareBitmapAsPdf(requireContext(), QrPdfHelper.renderInvoiceBitmap(order, true),
+                            "Omda_Invoice_A5_" + order.id, "فاتورة الطلب A5", true));
+        });
+        dialog.show();
+    }
+
+    private void approvePayment(DocumentSnapshot transfer, Models.Order order, Button button) {
+        if (transfer == null && order == null) {
+            UiKit.toast(getContext(), "تعذر تحديد الطلب المرتبط بالتحويل");
+            return;
+        }
+        String purpose = transfer == null ? "order" : FirebaseRepo.str(transfer.get("purpose"), "order");
+        if ("credit_repayment".equals(purpose)) {
+            approveCreditRepayment(transfer, button);
+            return;
+        }
+        if (!"order".equals(purpose)) {
+            UiKit.toast(getContext(), "نوع التحويل غير معروف، لم يتم اعتماده");
+            return;
+        }
+        String orderId = transfer == null ? order.id : FirebaseRepo.str(transfer.get("orderId"), "");
+        if (orderId.isEmpty()) {
+            UiKit.toast(getContext(), "لا يوجد طلب مرتبط بسجل التحويل");
+            return;
+        }
+
+        button.setEnabled(false);
+        String now = FirebaseRepo.nowIso();
+        Map<String, Object> orderUpdates = new HashMap<>();
+        orderUpdates.put("status", "مدفوع (تم تأكيد التحويل) - قيد الشحن");
+        orderUpdates.put("paymentStatus", "verified");
+        orderUpdates.put("paidAt", now);
+        orderUpdates.put("verifiedBy", FirebaseRepo.currentEmail());
+        com.google.firebase.firestore.DocumentReference orderRef = FirebaseRepo.db().collection("orders").document(orderId);
+        FirebaseRepo.db().runTransaction(transaction -> {
+            DocumentSnapshot linkedOrder = transaction.get(orderRef);
+            if (!linkedOrder.exists()) throw new IllegalStateException("الطلب المرتبط غير موجود");
+            transaction.update(orderRef, orderUpdates);
+            if (transfer != null) {
+                Map<String, Object> transferUpdates = new HashMap<>();
+                transferUpdates.put("status", "approved");
+                transferUpdates.put("reviewedBy", FirebaseRepo.currentEmail());
+                transferUpdates.put("reviewedAt", now);
+                transaction.update(FirebaseRepo.db().collection("payment_transfers").document(transfer.getId()), transferUpdates);
+            }
+            return null;
+        }).addOnSuccessListener(ignored -> {
+            if (!isAdded()) return;
+            UiKit.toast(getContext(), "تم اعتماد الدفع وتحديث الفاتورة بنجاح");
+            renderCurrentTab();
+        }).addOnFailureListener(error -> {
+            button.setEnabled(true);
+            if (isAdded()) UiKit.toast(getContext(), "تعذر اعتماد الدفع: " + error.getMessage());
+        });
+    }
+
+    private void approveCreditRepayment(DocumentSnapshot transfer, Button button) {
+        button.setEnabled(false);
+        String now = FirebaseRepo.nowIso();
+        String storedCreditPaymentId = FirebaseRepo.str(transfer.get("creditPaymentId"), "");
+        String creditPaymentId = storedCreditPaymentId.isEmpty() || storedCreditPaymentId.contains("/")
+                ? "transfer_" + transfer.getId() : storedCreditPaymentId;
+        com.google.firebase.firestore.DocumentReference transferRef =
+                FirebaseRepo.db().collection("payment_transfers").document(transfer.getId());
+        com.google.firebase.firestore.DocumentReference creditRef =
+                FirebaseRepo.db().collection("credit_payments").document(creditPaymentId);
+        Map<String, Object> creditPayment = new HashMap<>();
+        creditPayment.put("creditPaymentId", creditPaymentId);
+        creditPayment.put("clientEmail", FirebaseRepo.str(transfer.get("clientEmail"), ""));
+        creditPayment.put("amount", FirebaseRepo.num(transfer.get("amount"), 0));
+        creditPayment.put("note", FirebaseRepo.str(transfer.get("methodLabel"), "")
+                + " معتمد - مرجع: " + FirebaseRepo.str(transfer.get("transferRef"), ""));
+        creditPayment.put("recordedBy", FirebaseRepo.currentEmail());
+        creditPayment.put("date", FirebaseRepo.todayDate());
+        creditPayment.put("createdAt", now);
+
+        FirebaseRepo.db().runTransaction(transaction -> {
+            DocumentSnapshot existingPayment = transaction.get(creditRef);
+            if (!existingPayment.exists()) transaction.set(creditRef, creditPayment);
+            Map<String, Object> transferUpdates = new HashMap<>();
+            transferUpdates.put("status", "approved");
+            transferUpdates.put("reviewedBy", FirebaseRepo.currentEmail());
+            transferUpdates.put("reviewedAt", now);
+            transferUpdates.put("creditPaymentId", creditPaymentId);
+            transaction.update(transferRef, transferUpdates);
+            return null;
+        }).addOnSuccessListener(ignored -> {
+            if (!isAdded()) return;
+            UiKit.toast(getContext(), "تم اعتماد السداد وتسجيله مرة واحدة");
+            renderCurrentTab();
+        }).addOnFailureListener(error -> {
+            button.setEnabled(true);
+            if (isAdded()) UiKit.toast(getContext(), "تعذر اعتماد السداد: " + error.getMessage());
+        });
+    }
+
+    private void promptPaymentRejection(DocumentSnapshot transfer, Models.Order order, Button button) {
+        EditText reasonInput = UiKit.textInput(requireContext(), "سبب رفض إثبات الدفع");
+        new AlertDialog.Builder(requireContext())
+                .setTitle("رفض إثبات الدفع")
+                .setView(reasonInput)
+                .setNegativeButton("إلغاء", null)
+                .setPositiveButton("تأكيد الرفض", (dialog, which) -> {
+                    String reason = reasonInput.getText().toString().trim();
+                    if (reason.isEmpty()) {
+                        UiKit.toast(getContext(), "أدخل سبب الرفض");
+                        return;
+                    }
+                    rejectPayment(transfer, order, reason, button);
+                })
+                .show();
+    }
+
+    private void rejectPayment(DocumentSnapshot transfer, Models.Order order, String reason, Button button) {
+        String purpose = transfer == null ? "order" : FirebaseRepo.str(transfer.get("purpose"), "order");
+        String orderId = transfer == null ? (order == null ? "" : order.id) : FirebaseRepo.str(transfer.get("orderId"), "");
+        if (transfer != null && !"order".equals(purpose) && !"credit_repayment".equals(purpose)) {
+            UiKit.toast(getContext(), "نوع التحويل غير معروف، لم يتم رفضه");
+            return;
+        }
+        if ("order".equals(purpose) && orderId.isEmpty()) {
+            UiKit.toast(getContext(), "لا يوجد طلب مرتبط بسجل التحويل");
+            return;
+        }
+        button.setEnabled(false);
+        String now = FirebaseRepo.nowIso();
+        Map<String, Object> orderUpdates = new HashMap<>();
+        orderUpdates.put("paymentStatus", "rejected");
+        orderUpdates.put("rejectionReason", reason);
+        orderUpdates.put("status", "تم رفض إثبات الدفع - يرجى المراجعة");
+        com.google.firebase.firestore.DocumentReference transferRef = transfer == null ? null
+                : FirebaseRepo.db().collection("payment_transfers").document(transfer.getId());
+        Map<String, Object> transferUpdates = new HashMap<>();
+        transferUpdates.put("status", "rejected");
+        transferUpdates.put("reviewedBy", FirebaseRepo.currentEmail());
+        transferUpdates.put("reviewedAt", now);
+
+        FirebaseRepo.db().runTransaction(transaction -> {
+            if ("order".equals(purpose)) {
+                com.google.firebase.firestore.DocumentReference orderRef = FirebaseRepo.db().collection("orders").document(orderId);
+                DocumentSnapshot linkedOrder = transaction.get(orderRef);
+                if (!linkedOrder.exists()) throw new IllegalStateException("الطلب المرتبط غير موجود");
+                transaction.update(orderRef, orderUpdates);
+            }
+            if (transferRef != null) transaction.update(transferRef, transferUpdates);
+            return null;
+        }).addOnSuccessListener(ignored -> {
+            if (!isAdded()) return;
+            UiKit.toast(getContext(), "تم رفض إثبات الدفع وتسجيل السبب");
+            renderCurrentTab();
+        }).addOnFailureListener(error -> {
+            button.setEnabled(true);
+            if (isAdded()) UiKit.toast(getContext(), "تعذر رفض إثبات الدفع: " + error.getMessage());
+        });
+    }
+
+    private void approveCreditOrder(Models.Order order, Button button) {
+        button.setEnabled(false);
+        FirebaseRepo.db().collection("orders").document(order.id).update("status", "قيد المراجعة والشحن")
+                .addOnSuccessListener(ignored -> {
+                    UiKit.toast(getContext(), "تمت الموافقة على طلب الآجل");
+                    renderCurrentTab();
+                })
+                .addOnFailureListener(error -> {
+                    button.setEnabled(true);
+                    UiKit.toast(getContext(), "تعذرت الموافقة على الآجل: " + error.getMessage());
+                });
+    }
+
+    private void confirmCodPayment(Models.Order order, Button button) {
+        new AlertDialog.Builder(requireContext())
+                .setTitle("تأكيد استلام النقدية")
+                .setMessage(String.format(Locale.US, "هل تم استلام كامل مبلغ الفاتورة (%,.0f ج.م)؟", order.total))
+                .setNegativeButton("إلغاء", null)
+                .setPositiveButton("نعم، تم الاستلام", (dialog, which) -> {
+                    button.setEnabled(false);
+                    Map<String, Object> updates = new HashMap<>();
+                    updates.put("paymentStatus", "verified");
+                    updates.put("paidAt", FirebaseRepo.nowIso());
+                    updates.put("verifiedBy", FirebaseRepo.currentEmail());
+                    if (order.status != null && order.status.contains("تم التسليم")) {
+                        updates.put("status", "تم التسليم بنجاح");
+                    }
+                    FirebaseRepo.db().collection("orders").document(order.id).update(updates)
+                            .addOnSuccessListener(ignored -> {
+                                UiKit.toast(getContext(), "تم تأكيد استلام النقدية");
+                                renderCurrentTab();
+                            })
+                            .addOnFailureListener(error -> {
+                                button.setEnabled(true);
+                                UiKit.toast(getContext(), "تعذر تأكيد النقدية: " + error.getMessage());
+                            });
+                })
+                .show();
+    }
+
+    private void confirmCodDelivery(Models.Order order, Button button) {
+        new AlertDialog.Builder(requireContext())
+                .setTitle("تأكيد تسليم طلب الدفع عند الاستلام")
+                .setMessage("هل تم استلام النقدية من العميل؟")
+                .setNegativeButton("لم تُستلم بعد", (dialog, which) -> saveCodDelivery(order, button, false))
+                .setPositiveButton("نعم، تم استلامها", (dialog, which) -> saveCodDelivery(order, button, true))
+                .show();
+    }
+
+    private void saveCodDelivery(Models.Order order, Button button, boolean cashReceived) {
+        button.setEnabled(false);
+        Map<String, Object> updates = new HashMap<>();
+        updates.put("status", cashReceived ? "تم التسليم بنجاح" : "تم التسليم (بانتظار توريد النقدية)");
+        if (cashReceived) {
+            updates.put("paymentStatus", "verified");
+            updates.put("paidAt", FirebaseRepo.nowIso());
+            updates.put("verifiedBy", FirebaseRepo.currentEmail());
+        }
+        FirebaseRepo.db().collection("orders").document(order.id).update(updates)
+                .addOnSuccessListener(ignored -> {
+                    UiKit.toast(getContext(), cashReceived ? "تم تأكيد التسليم واستلام النقدية" : "تم تسجيل التسليم بانتظار توريد النقدية");
+                    renderCurrentTab();
+                })
+                .addOnFailureListener(error -> {
+                    button.setEnabled(true);
+                    UiKit.toast(getContext(), "تعذر حفظ حالة التسليم: " + error.getMessage());
+                });
     }
 
     // 5. Export B2B RFQs & Shipment Stages

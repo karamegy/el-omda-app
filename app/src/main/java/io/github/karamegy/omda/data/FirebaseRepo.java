@@ -318,9 +318,16 @@ public class FirebaseRepo {
         o.total = num(d.get("total"), 0);
         o.status = str(d.get("status"), "قيد المراجعة والشحن");
         o.paymentType = str(d.get("paymentType"), "");
+        o.paymentMethod = str(d.get("paymentMethod"), "");
         o.paymentStatus = str(d.get("paymentStatus"), "");
+        o.wholesaleDiscount = num(d.get("wholesaleDiscount"), 0);
+        o.couponCode = str(d.get("couponCode"), "");
+        o.couponDiscount = num(d.get("couponDiscount"), 0);
         o.transferRef = str(d.get("transferRef"), "");
         o.receiptUrl = str(d.get("receiptUrl"), "");
+        o.rejectionReason = str(d.get("rejectionReason"), "");
+        o.paidAt = str(d.get("paidAt"), "");
+        o.verifiedBy = str(d.get("verifiedBy"), "");
         o.lat = num(d.get("lat"), 30.0444);
         o.lng = num(d.get("lng"), 31.2357);
         o.assignedVehicle = str(d.get("assignedVehicle"), "غير محدد");
