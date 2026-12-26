@@ -152,7 +152,7 @@ public class ProfileFragment extends Fragment {
 
         double creditDebit = 0;
         for (Models.Order o : userOrders) {
-            if (o.paymentType != null && o.paymentType.contains("آجل")) creditDebit += o.total;
+            if (o.isCreditOrder()) creditDebit += o.total;
         }
         double creditPaid = 0;
         for (Models.CreditPayment cp : userPayments) creditPaid += cp.amount;
@@ -195,6 +195,10 @@ public class ProfileFragment extends Fragment {
             for (Models.Order o : userOrders) {
                 if (o.id.toLowerCase(Locale.ROOT).startsWith(q)) {
                     trackRes.addView(UiKit.label(requireContext(), "فاتورة #" + o.id.substring(0, Math.min(6, o.id.length())) + " • " + o.status));
+                    trackRes.addView(UiKit.badge(requireContext(), o.paymentBadgeText(), paymentBadgeColor(o), 0xFFFFFFFF));
+                    if (o.isRejectedPayment() && !o.rejectionReason.isEmpty()) {
+                        trackRes.addView(UiKit.subtext(requireContext(), "سبب الرفض: " + o.rejectionReason));
+                    }
                     trackRes.addView(UiKit.subtext(requireContext(), "سيارة التوصيل: " + o.assignedVehicle + " | الإجمالي: " + String.format(Locale.US, "%,.0f ج.م", o.total)));
                     Button bInv = UiKit.emeraldButton(requireContext(), I18n.t("فتح ومشاركة الفاتورة (QR + PDF)", "Open Invoice (QR + PDF)"));
                     bInv.setOnClickListener(x -> showInvoicePreviewDialog(o));
@@ -216,6 +220,10 @@ public class ProfileFragment extends Fragment {
             String sid = o.id.length() > 6 ? o.id.substring(0, 6) : o.id;
             item.addView(UiKit.label(requireContext(), "#" + sid + " • " + String.format(Locale.US, "%,.0f %s", o.total, I18n.t("ج.م", "EGP"))));
             item.addView(UiKit.subtext(requireContext(), o.status + " | " + o.paymentType + " | سيارة: " + o.assignedVehicle));
+            item.addView(UiKit.badge(requireContext(), o.paymentBadgeText(), paymentBadgeColor(o), 0xFFFFFFFF));
+            if (o.isRejectedPayment() && !o.rejectionReason.isEmpty()) {
+                item.addView(UiKit.subtext(requireContext(), "سبب الرفض: " + o.rejectionReason));
+            }
             LinearLayout btns = UiKit.row(requireContext());
             Button bPrev = UiKit.coloredButton(requireContext(), I18n.t("الفاتورة QR", "Invoice"), 0xFF173627, 0xFFD4AF37);
             Button bRe = UiKit.coloredButton(requireContext(), I18n.t("إعادة طلب", "Reorder"), 0xFFD4AF37, 0xFF000000);
@@ -291,6 +299,7 @@ public class ProfileFragment extends Fragment {
                 bubble.addView(tv);
                 chatCard.addView(bubble);
             }
+
         }
         EditText etChat = UiKit.textInput(requireContext(), I18n.t("اكتب رسالتك للإدارة...", "Type your message..."));
         Button btnSendChat = UiKit.goldButton(requireContext(), I18n.t("إرسال الرسالة", "Send Message"));
@@ -326,6 +335,13 @@ public class ProfileFragment extends Fragment {
             FirebaseRepo.db().collection("chat_threads").document(email).set(thMap, SetOptions.merge())
                     .addOnSuccessListener(x -> loadAll());
         });
+    }
+
+    private int paymentBadgeColor(Models.Order order) {
+        if (order.isVerifiedPaid()) return 0xFF15803D;
+        if (order.isPendingReview()) return 0xFF7C3AED;
+        if (order.isRejectedPayment()) return 0xFFDC2626;
+        return 0xFFB45309;
     }
 
     private void captureAndSaveGps() {

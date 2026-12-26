@@ -167,10 +167,10 @@ public class CartBottomSheet extends BottomSheetDialogFragment {
         root.addView(etPhone);
 
         String[] methods = {
-                "مدفوع (نقدي/إلكتروني)",
-                "آجل (حساب ائتماني)",
+                "الدفع نقداً عند الاستلام (غير مسدد)",
                 "تحويل إنستا باي (InstaPay)",
-                "محفظة إلكترونية (كاش)"
+                "محفظة إلكترونية (كاش)",
+                "آجل (حساب ائتماني)"
         };
         Spinner spMethod = UiKit.spinner(requireContext(), methods);
         root.addView(UiKit.label(requireContext(), I18n.t("طريقة الدفع:", "Payment Method:")));
@@ -197,11 +197,11 @@ public class CartBottomSheet extends BottomSheetDialogFragment {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
                 Models.PaymentConfig cfg = FirebaseRepo.paymentConfig;
-                if (pos == 2) {
+                if (pos == 1) {
                     transferBox.setVisibility(View.VISIBLE);
                     tvAccountDetails.setText("InstaPay IPA: " + cfg.instapayIpa + "\nالمستفيد: " + cfg.beneficiaryName + "\n" + cfg.transferNotes);
                     btnCopyAcc.setOnClickListener(x -> UiKit.copyToClipboard(requireContext(), "InstaPay", cfg.instapayIpa));
-                } else if (pos == 3) {
+                } else if (pos == 2) {
                     transferBox.setVisibility(View.VISIBLE);
                     tvAccountDetails.setText(cfg.walletProviders + ": " + cfg.walletNumbers + "\nالمستفيد: " + cfg.beneficiaryName + "\n" + cfg.transferNotes);
                     btnCopyAcc.setOnClickListener(x -> UiKit.copyToClipboard(requireContext(), "Wallet", cfg.walletNumbers));
@@ -227,7 +227,7 @@ public class CartBottomSheet extends BottomSheetDialogFragment {
                 return;
             }
             int mPos = spMethod.getSelectedItemPosition();
-            boolean isTransfer = (mPos == 2 || mPos == 3);
+            boolean isTransfer = (mPos == 1 || mPos == 2);
             String refCode = etRef.getText().toString().trim();
             if (isTransfer && refCode.isEmpty() && selectedReceiptUri == null) {
                 UiKit.toast(getContext(), I18n.t("أدخل رقم مرجع التحويل أو أرفق صورة الإيصال", "Enter reference or attach receipt"));
@@ -276,9 +276,13 @@ public class CartBottomSheet extends BottomSheetDialogFragment {
             if (flatItems.size() >= 500) break;
         }
 
-        boolean isTransfer = (mPos == 2 || mPos == 3);
+        boolean isTransfer = (mPos == 1 || mPos == 2);
         String nowIso = FirebaseRepo.nowIso();
         String today = FirebaseRepo.todayDate();
+        String paymentMethod = mPos == 1 ? "instapay" : (mPos == 2 ? "wallet" : (mPos == 3 ? "credit" : "cod"));
+        String paymentStatus = isTransfer ? "pending_verification" : (mPos == 3 ? "credit_unpaid" : "unpaid_cod");
+        String orderStatus = isTransfer ? "بانتظار مراجعة وإثبات التحويل"
+                : (mPos == 3 ? "طلب آجل - بانتظار موافقة الإدارة" : "طلب جديد - دفع عند الاستلام (غير مسدد)");
 
         Map<String, Object> order = new HashMap<>();
         order.put("userEmail", email);
@@ -289,11 +293,11 @@ public class CartBottomSheet extends BottomSheetDialogFragment {
         order.put("couponCode", activeCouponCode);
         order.put("couponDiscount", couponDisc);
         order.put("total", netTotal);
-        order.put("status", isTransfer ? "بانتظار مراجعة التحويل" : "قيد المراجعة والشحن");
+        order.put("status", orderStatus);
         order.put("paymentType", methodLabel);
-        order.put("paymentMethod", mPos == 2 ? "instapay" : (mPos == 3 ? "wallet" : (mPos == 1 ? "credit" : "cash")));
+        order.put("paymentMethod", paymentMethod);
+        order.put("paymentStatus", paymentStatus);
         if (isTransfer) {
-            order.put("paymentStatus", "pending_verification");
             order.put("transferRef", refCode);
             order.put("receiptUrl", receiptUrl);
         }
@@ -312,7 +316,7 @@ public class CartBottomSheet extends BottomSheetDialogFragment {
                         tr.put("orderId", orderRef.getId());
                         tr.put("clientEmail", email);
                         tr.put("phone", phone);
-                        tr.put("method", mPos == 2 ? "instapay" : "wallet");
+                        tr.put("method", mPos == 1 ? "instapay" : "wallet");
                         tr.put("methodLabel", methodLabel);
                         tr.put("amount", netTotal);
                         tr.put("transferRef", refCode);
@@ -320,8 +324,10 @@ public class CartBottomSheet extends BottomSheetDialogFragment {
                         tr.put("status", "pending");
                         tr.put("date", today);
                         tr.put("createdAt", nowIso);
-                        FirebaseRepo.db().collection("payment_transfers").add(tr);
+                        FirebaseRepo.db().collection("payment_transfers").add(tr)
+                                .addOnFailureListener(e -> UiKit.toast(getContext(), "تم إنشاء الطلب لكن تعذر تسجيل التحويل للمراجعة: " + e.getMessage()));
                     }
+                    selectedReceiptUri = null;
                     LocalCache.saveCart(requireContext(), new ArrayList<>());
                     notifyMain();
                     UiKit.toast(getContext(), I18n.t("تم إصدار الفاتورة بنجاح! رقم: #" + orderRef.getId().substring(0, 6), "Invoice issued!"));

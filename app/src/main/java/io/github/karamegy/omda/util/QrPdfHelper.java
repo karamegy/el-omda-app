@@ -22,6 +22,7 @@ import java.io.FileOutputStream;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -54,8 +55,23 @@ public class QrPdfHelper {
         int width = isA5 ? 595 : 842;
         int margin = isA5 ? 24 : 36;
         int lineH = isA5 ? 24 : 30;
-        int itemCount = order.items != null ? order.items.size() : 0;
-        int height = Math.max(isA5 ? 720 : 960, 460 + (itemCount * lineH));
+        Map<String, Integer> qtyMap = new LinkedHashMap<>();
+        Map<String, Double> priceMap = new LinkedHashMap<>();
+        if (order.items != null) {
+            for (Models.OrderItem it : order.items) {
+                String name = it.name != null ? it.name : "صنف";
+                qtyMap.put(name, qtyMap.getOrDefault(name, 0) + 1);
+                priceMap.put(name, it.price);
+            }
+        }
+        boolean hasDiscount = order.wholesaleDiscount > 0 || order.couponDiscount > 0;
+        int discountRows = hasDiscount ? 1 + (order.wholesaleDiscount > 0 ? 1 : 0) + (order.couponDiscount > 0 ? 1 : 0) : 0;
+        int qrSize = isA5 ? 110 : 140;
+        int fixedContentHeight = 55 + 26 + 22 + 22 + (5 * lineH) + lineH + 42
+                + (lineH + 14) + 14 + 32 + (discountRows * lineH) + 40 + qrSize + 70;
+        if (order.transferRef != null && !order.transferRef.isEmpty()) fixedContentHeight += lineH;
+        if (order.weighbridgeNetKg > 0) fixedContentHeight += lineH;
+        int height = Math.max(isA5 ? 720 : 960, fixedContentHeight + qtyMap.size() * lineH);
 
         Bitmap bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);
@@ -87,7 +103,7 @@ public class QrPdfHelper {
         bodyPaint.setTextSize(isA5 ? 14f : 17f);
         bodyPaint.setTextAlign(Paint.Align.RIGHT);
 
-        int y = 64;
+        int y = 55;
         c.drawText("مؤسسة الإخلاص للأعلاف الطبيعية والحبوب", width / 2f, y, titlePaint);
         y += 26;
         c.drawText("فاتورة مبيعات إلكترونية رسمية - منصة العمدة", width / 2f, y, subPaint);
@@ -100,52 +116,82 @@ public class QrPdfHelper {
         y += 30;
 
         String shortId = order.id != null && order.id.length() > 6 ? order.id.substring(0, 6) : order.id;
-        c.drawText("رقم الفاتورة: #" + shortId, width - margin, y, bodyPaint); y += lineH;
-        c.drawText("العميل: " + order.userEmail, width - margin, y, bodyPaint); y += lineH;
-        c.drawText("الهاتف: " + (order.phone != null ? order.phone : "-"), width - margin, y, bodyPaint); y += lineH;
-        c.drawText("التاريخ: " + (order.date != null ? order.date : ""), width - margin, y, bodyPaint); y += lineH;
-        c.drawText("الدفع: " + (order.paymentType != null ? order.paymentType : "-") + " | الحالة: " + (order.status != null ? order.status : ""), width - margin, y, bodyPaint);
-        y += 18;
+        float metadataWidth = width - (2 * margin);
+        c.drawText(fitText(bodyPaint, "رقم الفاتورة: #" + shortId, metadataWidth), width - margin, y, bodyPaint); y += lineH;
+        c.drawText(fitText(bodyPaint, "العميل: " + order.userEmail, metadataWidth), width - margin, y, bodyPaint); y += lineH;
+        c.drawText(fitText(bodyPaint, "الهاتف: " + (order.phone != null ? order.phone : "-"), metadataWidth), width - margin, y, bodyPaint); y += lineH;
+        c.drawText(fitText(bodyPaint, "التاريخ: " + (order.date != null ? order.date : ""), metadataWidth), width - margin, y, bodyPaint); y += lineH;
+        c.drawText(fitText(bodyPaint, "الدفع: " + (order.paymentType != null ? order.paymentType : "-"), metadataWidth), width - margin, y, bodyPaint);
+        y += lineH;
+
+        if (order.transferRef != null && !order.transferRef.isEmpty()) {
+            c.drawText(fitText(bodyPaint, "مرجع التحويل: " + order.transferRef, metadataWidth), width - margin, y, bodyPaint);
+            y += lineH;
+        }
+
+        Paint statusBg = new Paint(Paint.ANTI_ALIAS_FLAG);
+        statusBg.setColor(order.isVerifiedPaid() ? Color.parseColor("#15803D")
+                : (order.isPendingReview() ? Color.parseColor("#7C3AED") : Color.parseColor("#B45309")));
+        c.drawRoundRect(margin, y - lineH + 5, width - margin, y + 5, 8, 8, statusBg);
+        Paint statusText = new Paint(bodyPaint);
+        statusText.setColor(Color.WHITE);
+        statusText.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        c.drawText(fitText(statusText, "حالة الدفع: " + order.paymentInvoiceText(), metadataWidth - 16), width - margin - 8, y, statusText);
+        y += lineH + 12;
 
         Paint thBg = new Paint();
         thBg.setColor(Color.parseColor("#173627"));
-        c.drawRect(margin, y, width - margin, y + lineH + 6, thBg);
+        c.drawRect(margin, y, width - margin, y + lineH + 8, thBg);
 
         Paint thText = new Paint(Paint.ANTI_ALIAS_FLAG);
         thText.setColor(Color.WHITE);
         thText.setTextSize(isA5 ? 14f : 16f);
         thText.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
         thText.setTextAlign(Paint.Align.RIGHT);
-        c.drawText("الصنف", width - margin - 10, y + lineH - 4, thText);
+        c.drawText("الصنف", width - margin - 10, y + lineH, thText);
         thText.setTextAlign(Paint.Align.LEFT);
-        c.drawText("السعر (ج.م)", margin + 10, y + lineH - 4, thText);
-        y += lineH + 14;
+        c.drawText("الإجمالي (ج.م)", margin + 10, y + lineH, thText);
+        y += lineH + 16;
 
-        // Group items
-        Map<String, Integer> qtyMap = new HashMap<>();
-        Map<String, Double> priceMap = new HashMap<>();
-        if (order.items != null) {
-            for (Models.OrderItem it : order.items) {
-                String k = it.name != null ? it.name : "صنف";
-                qtyMap.put(k, (qtyMap.containsKey(k) ? qtyMap.get(k) : 0) + 1);
-                priceMap.put(k, it.price);
-            }
-        }
         Paint leftBody = new Paint(bodyPaint);
         leftBody.setTextAlign(Paint.Align.LEFT);
+        float contentWidth = width - 2f * margin - 20;
+        float amountColumnWidth = contentWidth * 0.34f;
+        float nameColumnWidth = contentWidth - amountColumnWidth - 24;
 
         for (Map.Entry<String, Integer> entry : qtyMap.entrySet()) {
             String name = entry.getKey();
             int q = entry.getValue();
             double lineSum = q * (priceMap.containsKey(name) ? priceMap.get(name) : 0);
-            c.drawText(name + " (×" + q + ")", width - margin - 10, y, bodyPaint);
-            c.drawText(String.format(Locale.US, "%,.0f ج.م", lineSum), margin + 10, y, leftBody);
+            c.drawText(fitText(bodyPaint, name + " (×" + q + ")", nameColumnWidth), width - margin - 10, y, bodyPaint);
+            c.drawText(fitText(leftBody, String.format(Locale.US, "%,.0f ج.م", lineSum), amountColumnWidth), margin + 10, y, leftBody);
             y += lineH;
         }
 
         y += 14;
         c.drawLine(margin, y, width - margin, y, linePaint);
-        y += 32;
+        y += 24;
+
+        if (hasDiscount) {
+            Paint summaryPaint = new Paint(bodyPaint);
+            Paint summaryAmount = new Paint(leftBody);
+            c.drawText("المجموع الفرعي", width - margin - 10, y, summaryPaint);
+            c.drawText(fitText(summaryAmount, String.format(Locale.US, "%,.0f ج.م", order.subtotal), amountColumnWidth), margin + 10, y, summaryAmount);
+            y += lineH;
+            if (order.wholesaleDiscount > 0) {
+                c.drawText("خصم الجملة", width - margin - 10, y, summaryPaint);
+                c.drawText(fitText(summaryAmount, String.format(Locale.US, "-%,.0f ج.م", order.wholesaleDiscount), amountColumnWidth), margin + 10, y, summaryAmount);
+                y += lineH;
+            }
+            if (order.couponDiscount > 0) {
+                String couponLabel = order.couponCode == null || order.couponCode.isEmpty()
+                        ? "خصم الكوبون" : "خصم الكوبون (" + order.couponCode + ")";
+                c.drawText(fitText(summaryPaint, couponLabel, nameColumnWidth), width - margin - 10, y, summaryPaint);
+                c.drawText(fitText(summaryAmount, String.format(Locale.US, "-%,.0f ج.م", order.couponDiscount), amountColumnWidth), margin + 10, y, summaryAmount);
+                y += lineH;
+            }
+            y += 4;
+        }
 
         Paint totalPaint = new Paint(titlePaint);
         totalPaint.setTextAlign(Paint.Align.RIGHT);
@@ -157,7 +203,8 @@ public class QrPdfHelper {
             y += lineH;
         }
 
-        Bitmap qr = generateQrBitmap("OMDA-INV:" + order.id + "|TOTAL:" + order.total, isA5 ? 110 : 140);
+        String payCode = order.isVerifiedPaid() ? "VERIFIED" : (order.isPendingReview() ? "PENDING" : "UNPAID");
+        Bitmap qr = generateQrBitmap("OMDA-INV:" + order.id + "|TOTAL:" + order.total + "|PAY:" + payCode, qrSize);
         if (qr != null) {
             c.drawBitmap(qr, margin, height - qr.getHeight() - 36, null);
         }
@@ -165,6 +212,16 @@ public class QrPdfHelper {
         subPaint.setTextAlign(Paint.Align.RIGHT);
         c.drawText("منصة العمدة • مؤسسة الإخلاص - شبرامنت، الجيزة", width - margin, height - 30, subPaint);
         return bmp;
+    }
+
+    private static String fitText(Paint paint, String value, float maxWidth) {
+        if (paint.measureText(value) <= maxWidth) return value;
+        String suffix = "…";
+        int end = value.length();
+        while (end > 0 && paint.measureText(value.substring(0, end) + suffix) > maxWidth) {
+            end -= Character.charCount(value.codePointBefore(end));
+        }
+        return (end > 0 ? value.substring(0, end) : "") + suffix;
     }
 
     public static Bitmap renderTableReportBitmap(String title, String subtitle, List<String> rows, boolean isA5) {
