@@ -486,6 +486,7 @@ public class AdminFragment extends Fragment {
             for (DocumentSnapshot transfer : transferDocs) {
                 if ("pending".equals(FirebaseRepo.str(transfer.get("status"), ""))) pendingTransferCount++;
             }
+            final int finalPendingTransferCount = pendingTransferCount;
             for (DocumentSnapshot d : snap.getDocuments()) {
                 String status = FirebaseRepo.str(d.get("status"), "pending");
                 String email = FirebaseRepo.str(d.get("clientEmail"), "");
@@ -563,7 +564,7 @@ public class AdminFragment extends Fragment {
                     if (fallbackCard.getChildCount() == 1) fallbackCard.addView(UiKit.subtext(requireContext(), "لا توجد طلبات تحويل معلقة بدون سجل تحويل."));
                     summaryCard.addView(UiKit.subtext(requireContext(), String.format(Locale.US,
                             "إجمالي الطلبات: %d | فواتير مدفوعة ومعتمدة: %d (%,.0f ج.م) | تحويلات معلقة: %d | دفع عند الاستلام غير مسدد: %d",
-                            orders.size(), verifiedCount, verifiedTotal, pendingTransferCount, codCount)));
+                            orders.size(), verifiedCount, verifiedTotal, finalPendingTransferCount, codCount)));
                 }
                 @Override public void onError(String error) {
                     if (isAdded()) UiKit.toast(getContext(), "تعذر تحميل سجل الفواتير: " + error);
