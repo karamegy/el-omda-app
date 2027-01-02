@@ -159,6 +159,7 @@ public class Models {
         public String id = "";
         public String name = "";
         public double price = 0;
+        public int qty = 1;
     }
 
     public static class Order {
@@ -195,11 +196,6 @@ public class Models {
             return "verified".equals(paymentStatus);
         }
 
-        public boolean isPendingReview() {
-            return "pending_verification".equals(paymentStatus)
-                    || (isCreditOrder() && "طلب آجل - بانتظار موافقة الإدارة".equals(status));
-        }
-
         public boolean isRejectedPayment() {
             return "rejected".equals(paymentStatus);
         }
@@ -210,19 +206,60 @@ public class Models {
                     || (paymentType != null && paymentType.contains("آجل"));
         }
 
+        public boolean isCreditPendingApproval() {
+            return isCreditOrder()
+                    && !isRejectedPayment()
+                    && !isVerifiedPaid()
+                    && ("طلب آجل - بانتظار موافقة الإدارة".equals(status)
+                        || (paymentType != null && paymentType.contains("بانتظار موافقة")));
+        }
+
+        /** True only when an approved, non-rejected credit order should count toward client credit debt. */
+        public boolean countsTowardCreditDebt() {
+            return isCreditOrder()
+                    && !isRejectedPayment()
+                    && !isVerifiedPaid()
+                    && !isCreditPendingApproval();
+        }
+
+        public boolean isPendingReview() {
+            return "pending_verification".equals(paymentStatus) || isCreditPendingApproval();
+        }
+
         public boolean isElectronicTransfer() {
             return "instapay".equals(paymentMethod) || "wallet".equals(paymentMethod);
         }
 
         public boolean isCodUnpaid() {
-            return "cod".equals(paymentMethod) && "unpaid_cod".equals(paymentStatus);
+            if ("cod".equals(paymentMethod) && "unpaid_cod".equals(paymentStatus)) return true;
+            // Compatibility with legacy Web COD orders that omitted paymentMethod/paymentStatus
+            return (paymentMethod == null || paymentMethod.isEmpty())
+                    && !isVerifiedPaid()
+                    && !isRejectedPayment()
+                    && !isPendingReview()
+                    && !isCreditOrder()
+                    && paymentType != null
+                    && paymentType.contains("عند الاستلام");
+        }
+
+        public boolean isDelivered() {
+            return status != null && status.contains("تم التسليم");
+        }
+
+        public int totalUnitsCount() {
+            if (items == null) return 0;
+            int sum = 0;
+            for (OrderItem oi : items) {
+                sum += Math.max(1, oi.qty);
+            }
+            return sum;
         }
 
         public String paymentBadgeText() {
             if (isVerifiedPaid()) return "مدفوع ومعتمد";
-            if (isCreditOrder() && "طلب آجل - بانتظار موافقة الإدارة".equals(status)) return "آجل - بانتظار موافقة الإدارة";
-            if (isPendingReview()) return "بانتظار مراجعة الدفع";
             if (isRejectedPayment()) return "مرفوض - يرجى مراجعة الإدارة";
+            if (isCreditPendingApproval()) return "آجل - بانتظار موافقة الإدارة";
+            if (isPendingReview()) return "بانتظار مراجعة الدفع";
             if (isCodUnpaid()) return "دفع عند الاستلام - غير مسدد";
             if (isCreditOrder()) return "آجل - غير مسدد";
             return paymentType == null || paymentType.isEmpty() ? "حالة الدفع غير محددة" : paymentType;
@@ -230,9 +267,9 @@ public class Models {
 
         public String paymentInvoiceText() {
             if (isVerifiedPaid()) return "مدفوع ومعتمد";
-            if (isCreditOrder() && "طلب آجل - بانتظار موافقة الإدارة".equals(status)) return "آجل - بانتظار موافقة الإدارة";
-            if (isPendingReview()) return "بانتظار التحقق";
             if (isRejectedPayment()) return "مرفوض";
+            if (isCreditPendingApproval()) return "آجل - بانتظار موافقة الإدارة";
+            if (isPendingReview()) return "بانتظار التحقق";
             if (isCodUnpaid()) return "غير مسدد - عند الاستلام";
             if (isCreditOrder()) return "آجل - غير مسدد";
             return "غير مسدد";
@@ -256,23 +293,6 @@ public class Models {
         public String containerNo = "";
         public String vesselName = "";
         public double quotedUsdPerTon = 0;
-    }
-
-    public static class PaymentTransfer {
-        public String id = "";
-        public String purpose = "order";
-        public String orderId = "";
-        public String clientEmail = "";
-        public String phone = "";
-        public String method = "instapay";
-        public String methodLabel = "";
-        public double amount = 0;
-        public String transferRef = "";
-        public String receiptUrl = "";
-        public String status = "pending";
-        public String date = "";
-        public String createdAt = "";
-        public String creditPaymentId = "";
     }
 
     public static class CreditPayment {
@@ -312,34 +332,16 @@ public class Models {
         public String createdAt = "";
     }
 
-    public static class ChatThread {
-        public String userEmail = "";
-        public String userPhone = "";
-        public String lastMsg = "";
-        public String lastSender = "";
-        public String lastDateLabel = "";
-        public String updatedAt = "";
-        public boolean unreadAdmin = false;
-    }
-
     public static class AppNotification {
         public String id = "";
         public String title = "";
         public String body = "";
         public String date = "";
+        public String createdAt = "";
     }
 
     public static class PriceAlert {
         public String commodity = "";
         public double targetPrice = 0;
-    }
-
-    public static class OrderRating {
-        public String id = "";
-        public String orderId = "";
-        public String userEmail = "";
-        public int stars = 5;
-        public String note = "";
-        public String createdAt = "";
     }
 }

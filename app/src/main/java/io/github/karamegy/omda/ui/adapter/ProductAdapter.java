@@ -12,6 +12,7 @@ import androidx.recyclerview.widget.ListAdapter;
 import androidx.recyclerview.widget.RecyclerView;
 import io.github.karamegy.omda.ui.UiKit;
 import java.util.Locale;
+import java.util.Objects;
 import io.github.karamegy.omda.R;
 import io.github.karamegy.omda.data.Models;
 import io.github.karamegy.omda.util.I18n;
@@ -33,8 +34,16 @@ public class ProductAdapter extends ListAdapter<Models.Product, ProductAdapter.P
 
         @Override
         public boolean areContentsTheSame(@NonNull Models.Product a, @NonNull Models.Product b) {
-            return a.price == b.price && String.valueOf(a.name).equals(String.valueOf(b.name))
-                    && String.valueOf(a.mediaUrl).equals(String.valueOf(b.mediaUrl));
+            return a.price == b.price
+                    && a.wholesalePrice == b.wholesalePrice
+                    && a.wholesaleMinQty == b.wholesaleMinQty
+                    && a.isExport == b.isExport
+                    && Objects.equals(a.name, b.name)
+                    && Objects.equals(a.nameEn, b.nameEn)
+                    && Objects.equals(a.category, b.category)
+                    && Objects.equals(a.mediaType, b.mediaType)
+                    && Objects.equals(a.minQty, b.minQty)
+                    && Objects.equals(a.mediaUrl, b.mediaUrl);
         }
     };
 

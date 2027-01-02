@@ -4,6 +4,7 @@ import android.app.AlertDialog;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputType;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -24,7 +25,6 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
-
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -44,7 +44,7 @@ public class StoreFragment extends Fragment {
     private static final String ARG_CAT = "cat";
     private SwipeRefreshLayout swipeRefresh;
     private RecyclerView rvChips, rvProducts;
-    private View skeletonLoader, featuredCarouselCard;
+    private View skeletonLoader, featuredCarouselCard, btnQuickExportHub;
     private ImageView ivCarouselThumb;
     private TextView tvCarouselName, tvCarouselPrice, tvProductsCount, tvEmptyProducts;
 
@@ -85,11 +85,13 @@ public class StoreFragment extends Fragment {
         tvCarouselPrice = v.findViewById(R.id.tvCarouselPrice);
         tvProductsCount = v.findViewById(R.id.tvProductsCount);
         tvEmptyProducts = v.findViewById(R.id.tvEmptyProducts);
+        btnQuickExportHub = v.findViewById(R.id.btnQuickExportHub);
 
         v.findViewById(R.id.btnQuickBulkOrder).setOnClickListener(x -> openBulkOrderGridDialog());
-        v.findViewById(R.id.btnQuickExportHub).setOnClickListener(x -> {
+        btnQuickExportHub.setOnClickListener(x -> {
             if (getActivity() instanceof MainActivity) ((MainActivity) getActivity()).navigateTo(MainActivity.SEC_EXPORT);
         });
+        syncExportBannerVisibility();
 
         chipAdapter = new CategoryChipAdapter(catId -> {
             activeCat = catId;
@@ -101,6 +103,7 @@ public class StoreFragment extends Fragment {
         productAdapter = new ProductAdapter(new ProductAdapter.OnProductAction() {
             @Override public void onOpenDetail(Models.Product product) { openProductDetailDialog(product); }
             @Override public void onQuickAction(Models.Product product) {
+                if (!isAdded()) return;
                 if (product.isExportProduct()) {
                     openExportRfqDialog(product.displayName(I18n.isEn()), product.minQty, 24);
                 } else {
@@ -115,7 +118,6 @@ public class StoreFragment extends Fragment {
 
         swipeRefresh.setOnRefreshListener(() -> syncFromCloud(true));
 
-        // Offline-First instant paint from LocalCache
         List<Models.Category> cachedCats = LocalCache.getCategories(requireContext());
         chipAdapter.submit(cachedCats, activeCat);
         allProducts = LocalCache.getProducts(requireContext());
@@ -129,8 +131,14 @@ public class StoreFragment extends Fragment {
         syncFromCloud(false);
     }
 
+    public void syncExportBannerVisibility() {
+        if (btnQuickExportHub != null) {
+            btnQuickExportHub.setVisibility(FirebaseRepo.exportSettings.enabled ? View.VISIBLE : View.GONE);
+        }
+    }
+
     private void syncFromCloud(boolean userTriggered) {
-        if (userTriggered) swipeRefresh.setRefreshing(true);
+        if (userTriggered && swipeRefresh != null) swipeRefresh.setRefreshing(true);
         FirebaseRepo.fetchCategories(new FirebaseRepo.DataCallback<List<Models.Category>>() {
             @Override
             public void onSuccess(List<Models.Category> cats) {
@@ -145,8 +153,8 @@ public class StoreFragment extends Fragment {
             @Override
             public void onSuccess(List<Models.Product> prods) {
                 if (!isAdded()) return;
-                swipeRefresh.setRefreshing(false);
-                skeletonLoader.setVisibility(View.GONE);
+                if (swipeRefresh != null) swipeRefresh.setRefreshing(false);
+                if (skeletonLoader != null) skeletonLoader.setVisibility(View.GONE);
                 allProducts = prods;
                 LocalCache.saveProducts(requireContext(), prods);
                 filterAndDisplay();
@@ -155,10 +163,12 @@ public class StoreFragment extends Fragment {
             @Override
             public void onError(String error) {
                 if (!isAdded()) return;
-                swipeRefresh.setRefreshing(false);
-                skeletonLoader.setVisibility(View.GONE);
-                tvEmptyProducts.setVisibility(View.VISIBLE);
-                tvEmptyProducts.setText(I18n.t("تعذر تحميل المنتجات: ", "Failed to load products: ") + error);
+                if (swipeRefresh != null) swipeRefresh.setRefreshing(false);
+                if (skeletonLoader != null) skeletonLoader.setVisibility(View.GONE);
+                if (allProducts.isEmpty() && tvEmptyProducts != null) {
+                    tvEmptyProducts.setVisibility(View.VISIBLE);
+                    tvEmptyProducts.setText(I18n.t("تعذر تحميل المنتجات: ", "Failed to load products: ") + error);
+                }
                 if (userTriggered) UiKit.toast(getContext(), error);
             }
         });
@@ -170,6 +180,7 @@ public class StoreFragment extends Fragment {
     }
 
     private void filterAndDisplay() {
+        if (!isAdded() || productAdapter == null || tvProductsCount == null || tvEmptyProducts == null) return;
         List<Models.Product> filtered = new ArrayList<>();
         for (Models.Product p : allProducts) {
             boolean catOk = "all".equals(activeCat) || activeCat.equals(p.category);
@@ -180,13 +191,14 @@ public class StoreFragment extends Fragment {
         }
         productAdapter.submitList(filtered);
         tvProductsCount.setText(filtered.size() + " " + I18n.t("منتج", "items"));
+        tvEmptyProducts.setText(I18n.t("لا توجد منتجات مطابقة لخيارات البحث الحالية.", "No products match your filter."));
         tvEmptyProducts.setVisibility(filtered.isEmpty() ? View.VISIBLE : View.GONE);
     }
 
     private final Runnable carouselTick = new Runnable() {
         @Override
         public void run() {
-            if (!isAdded() || allProducts.isEmpty()) return;
+            if (!isAdded() || allProducts.isEmpty() || featuredCarouselCard == null) return;
             featuredCarouselCard.setVisibility(View.VISIBLE);
             Models.Product p = allProducts.get(carouselIndex % allProducts.size());
             tvCarouselName.setText(p.displayName(I18n.isEn()));
@@ -212,10 +224,22 @@ public class StoreFragment extends Fragment {
     @Override
     public void onDestroyView() {
         carouselHandler.removeCallbacks(carouselTick);
+        swipeRefresh = null;
+        rvChips = null;
+        rvProducts = null;
+        skeletonLoader = null;
+        featuredCarouselCard = null;
+        btnQuickExportHub = null;
+        ivCarouselThumb = null;
+        tvCarouselName = null;
+        tvCarouselPrice = null;
+        tvProductsCount = null;
+        tvEmptyProducts = null;
         super.onDestroyView();
     }
 
     private void openProductDetailDialog(Models.Product p) {
+        if (!isAdded()) return;
         ScrollView sv = new ScrollView(requireContext());
         sv.setBackgroundColor(ContextCompat.getColor(requireContext(), R.color.black_room_card));
         LinearLayout box = new LinearLayout(requireContext());
@@ -241,11 +265,11 @@ public class StoreFragment extends Fragment {
             Button btnRfq = UiKit.goldButton(requireContext(), I18n.t("طلب عرض سعر جملة (RFQ)", "Request Bulk Quote (RFQ)"));
             Button btnSample = UiKit.emeraldButton(requireContext(), I18n.t("طلب عينة فحص معملي", "Request Lab Sample"));
             btnRfq.setOnClickListener(v -> {
-                dlg.dismiss();
+                if (dlg.isShowing()) dlg.dismiss();
                 openExportRfqDialog(p.displayName(I18n.isEn()), p.minQty, 25);
             });
             btnSample.setOnClickListener(v -> {
-                dlg.dismiss();
+                if (dlg.isShowing()) dlg.dismiss();
                 if (getActivity() instanceof MainActivity) {
                     ((MainActivity) getActivity()).openQualitySampleWithProduct(p.displayName(I18n.isEn()));
                 }
@@ -255,10 +279,10 @@ public class StoreFragment extends Fragment {
         } else {
             box.addView(UiKit.subtext(requireContext(), String.format(Locale.US, "%s %,.0f %s", I18n.t("السعر للوحدة:", "Unit Price:"), p.price, I18n.t("ج.م", "EGP"))));
             if (p.wholesalePrice > 0) {
-                box.addView(UiKit.subtext(requireContext(), String.format(Locale.US, "%s %,.0f %s", I18n.t("سعر الجملة (20+ شكارة):", "Wholesale (20+ bags):"), p.wholesalePrice, I18n.t("ج.م", "EGP"))));
+                box.addView(UiKit.subtext(requireContext(), String.format(Locale.US, "%s %,.0f %s", I18n.t("سعر الجملة (" + Math.max(1, p.wholesaleMinQty) + "+ شكارة):", "Wholesale:"), p.wholesalePrice, I18n.t("ج.م", "EGP"))));
             }
-            box.addView(UiKit.label(requireContext(), I18n.t("الكمية المطلوبة:", "Quantity:")));
-            EditText etQty = UiKit.numberInput(requireContext(), "1");
+            box.addView(UiKit.label(requireContext(), I18n.t("الكمية المطلوبة (عدد صحيح):", "Quantity:")));
+            EditText etQty = UiKit.input(requireContext(), "1", InputType.TYPE_CLASS_NUMBER);
             etQty.setText("1");
             box.addView(etQty);
             Button btnAdd = UiKit.goldButton(requireContext(), I18n.t("إضافة للسلة وحجز الكمية", "Add to Cart & Reserve"));
@@ -268,7 +292,7 @@ public class StoreFragment extends Fragment {
                 LocalCache.addToCart(requireContext(), p, qty);
                 if (getActivity() instanceof MainActivity) ((MainActivity) getActivity()).refreshCartBadge();
                 UiKit.toast(getContext(), I18n.t("تمت إضافة (" + qty + ") للسلة بنجاح!", "Added (" + qty + ") to cart!"));
-                dlg.dismiss();
+                if (dlg.isShowing()) dlg.dismiss();
             });
             box.addView(btnAdd);
         }
@@ -278,6 +302,7 @@ public class StoreFragment extends Fragment {
     }
 
     public void openExportRfqDialog(String prodTitle, String minQty, int defaultTons) {
+        if (!isAdded()) return;
         ScrollView sv = new ScrollView(requireContext());
         sv.setBackgroundColor(ContextCompat.getColor(requireContext(), R.color.black_room_card));
         LinearLayout box = new LinearLayout(requireContext());
@@ -326,11 +351,12 @@ public class StoreFragment extends Fragment {
                 return;
             }
             btnSubmit.setEnabled(false);
+            String incoStr = String.valueOf(spInco.getSelectedItem());
             Map<String, Object> map = new HashMap<>();
             map.put("companyName", comp);
             map.put("destination", dest);
             map.put("quantity", tons);
-            map.put("incoterm", spInco.getSelectedItem().toString());
+            map.put("incoterm", incoStr);
             map.put("phone", phone);
             map.put("productTitle", prodTitle);
             map.put("userEmail", FirebaseRepo.currentEmail().isEmpty() ? "زائر / مستورد دولي" : FirebaseRepo.currentEmail());
@@ -341,20 +367,23 @@ public class StoreFragment extends Fragment {
 
             FirebaseRepo.db().collection("rfq_orders").add(map)
                     .addOnSuccessListener(ref -> {
-                        dlg.dismiss();
+                        if (!isAdded()) return;
+                        if (dlg.isShowing()) dlg.dismiss();
                         UiKit.toast(getContext(), I18n.t("تم إرسال طلب التسعير بنجاح!", "RFQ Submitted!"));
-                        String waMsg = "طلب عرض سعر B2B\nالشركة: " + comp + "\nالمنتج: " + prodTitle + "\nالكمية: " + tons + " طن (" + spInco.getSelectedItem() + ")\nالوجهة: " + dest + "\nالهاتف: " + phone;
+                        String waMsg = "طلب عرض سعر B2B\nالشركة: " + comp + "\nالمنتج: " + prodTitle + "\nالكمية: " + tons + " طن (" + incoStr + ")\nالوجهة: " + dest + "\nالهاتف: " + phone;
                         UiKit.openWhatsApp(requireContext(), FirebaseRepo.exportSettings.waPhone, waMsg);
                     })
                     .addOnFailureListener(e -> {
+                        if (!isAdded()) return;
                         btnSubmit.setEnabled(true);
-                        UiKit.toast(getContext(), e.getMessage());
+                        UiKit.toast(getContext(), FirebaseRepo.errMsg(e));
                     });
         });
         dlg.show();
     }
 
     private void openBulkOrderGridDialog() {
+        if (!isAdded()) return;
         if (allProducts.isEmpty()) {
             UiKit.toast(getContext(), I18n.t("لا توجد منتجات متاحة حالياً", "No products loaded yet"));
             return;
@@ -367,7 +396,7 @@ public class StoreFragment extends Fragment {
         box.setPadding(pad, pad, pad, pad);
 
         box.addView(UiKit.heading(requireContext(), I18n.t("جدول الطلب السريع للجملة والمزارع", "Quick Wholesale Bulk Order")));
-        box.addView(UiKit.subtext(requireContext(), I18n.t("حدد الكميات بسرعة (+1 أو +20 شكارة = 1 طن) وأضفها للسلة دفعة واحدة", "Set quantities fast (+1 or +20 bags = 1 ton)")));
+        box.addView(UiKit.subtext(requireContext(), I18n.t("حدد الكميات بسرعة (+1 أو +20 شكارة = 1 طن) مع حساب خصم الجملة تلقائياً", "Set quantities fast (+1 or +20 bags = 1 ton) with automatic wholesale discount")));
 
         Map<String, Integer> qtyMap = new HashMap<>();
         TextView tvSummary = UiKit.heading(requireContext(), "0 " + I18n.t("شكارة • 0 ج.م", "bags • 0 EGP"));
@@ -377,8 +406,14 @@ public class StoreFragment extends Fragment {
             double totalMoney = 0;
             for (Models.Product p : allProducts) {
                 int q = qtyMap.containsKey(p.id) ? qtyMap.get(p.id) : 0;
+                if (q <= 0) continue;
                 totalBags += q;
-                totalMoney += q * p.price;
+                double unit = p.price;
+                if (q >= Math.max(1, p.wholesaleMinQty)) {
+                    unit = (p.wholesalePrice > 0 && p.wholesalePrice < p.price)
+                            ? p.wholesalePrice : Math.round(p.price * 0.97);
+                }
+                totalMoney += q * unit;
             }
             double tons = (totalBags * 50.0) / 1000.0;
             tvSummary.setText(String.format(Locale.US, "%d %s (%.2f %s) • %,.0f %s",
@@ -444,7 +479,7 @@ public class StoreFragment extends Fragment {
                 UiKit.toast(getContext(), I18n.t("حدد كمية لمنتج واحد على الأقل", "Select at least 1 item"));
                 return;
             }
-            dlg.dismiss();
+            if (dlg.isShowing()) dlg.dismiss();
             if (getActivity() instanceof MainActivity) {
                 MainActivity ma = (MainActivity) getActivity();
                 ma.refreshCartBadge();

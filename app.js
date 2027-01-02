@@ -52,11 +52,24 @@ export function sanitizeUrl(url, fallback = '') {
     if (/^(https?:\/\/|\.\/|\/)/i.test(trimmed)) {
         return escapeHtml(trimmed);
     }
+    if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+        return trimmed;
+    }
     return fallback;
+}
+
+export function isSuperAdminEmail(email) {
+    if (!email || typeof email !== 'string') return false;
+    const e = email.trim().toLowerCase();
+    return e === "haretg@gmail.com" || e === "karamegy@gmail.com";
 }
 
 export function isAdminRole(role) {
     return role === "admin";
+}
+
+export function isManagerOrAccountantRole(role) {
+    return ["admin", "assistant_manager", "accountant"].includes(role);
 }
 
 export function isStaffRole(role) {
@@ -870,12 +883,16 @@ onAuthStateChanged(auth, async (user) => {
         try {
             const userDocRef = doc(db, "users", user.email);
             const userDoc = await getDoc(userDocRef);
-            if (user.email === "haretg@gmail.com") {
+            const userData = userDoc.exists() ? userDoc.data() : null;
+            if (userData?.phone) {
+                userSavedPhone = userData.phone;
+            }
+            if (isSuperAdminEmail(user.email)) {
                 currentUserRole = "admin";
-            } else if (userDoc.exists()) {
-                const userData = userDoc.data();
+            } else if (userData) {
                 currentUserRole = userData.role || userData.rol || userData.col || "customer";
-                userSavedPhone = userData.phone || "";
+            } else {
+                currentUserRole = "customer";
             }
             
             const isAdminUser = isAdminRole(currentUserRole);
@@ -1865,22 +1882,27 @@ checkoutBtn?.addEventListener('click', async () => {
             return {
                 id: item.id || '',
                 name: verifiedName,
-                price: verifiedPrice
+                price: verifiedPrice,
+                qty: Math.max(1, Number(item.qty) || 1)
             };
         }).filter(i => i.price > 0);
 
-        const grandTotal = sanitizedItems.reduce((sum, item) => sum + item.price, 0);
+        const grandTotal = sanitizedItems.reduce((sum, item) => sum + (item.price * item.qty), 0);
         if (sanitizedItems.length === 0 || !(grandTotal > 0)) {
             throw new Error(t('تعذر التحقق من أصناف السلة، يرجى إعادة المحاولة.', 'Unable to verify cart items.'));
         }
 
+        const isCreditCheckout = String(paymentType || '').includes('آجل');
         const orderRef = await addDoc(collection(db, "orders"), {
             userEmail: currentUser.email,
             phone: phoneVal,
             items: sanitizedItems,
+            subtotal: grandTotal,
             total: grandTotal,
-            status: 'قيد المراجعة والشحن',
-            paymentType: paymentType,
+            status: isCreditCheckout ? 'طلب آجل - بانتظار موافقة الإدارة' : 'قيد المراجعة والشحن',
+            paymentType: isCreditCheckout ? 'آجل (بانتظار موافقة الإدارة)' : paymentType,
+            paymentMethod: isCreditCheckout ? 'credit' : 'cod',
+            paymentStatus: isCreditCheckout ? 'credit_unpaid' : 'unpaid_cod',
             lat: selectedLat,
             lng: selectedLng,
             assignedVehicle: 'غير محدد',
@@ -1901,6 +1923,38 @@ checkoutBtn?.addEventListener('click', async () => {
     }
 });
 
+// طلب حذف الحساب والبيانات من داخل البروفايل (توافقاً مع Google Play)
+document.getElementById('requestAccountDeletionBtn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (!currentUser?.email) {
+        alert(t('يرجى تسجيل الدخول أولاً.', 'Please sign in first.'));
+        return;
+    }
+    const ok = confirm(t(
+        `هل تريد إرسال طلب رسمي لحذف حسابك (${currentUser.email}) وبياناتك نهائياً؟\nسيتم مراجعة الطلب وإتمام الحذف خلال 7 إلى 30 يوماً بحد أقصى.`,
+        `Submit an official request to permanently delete your account (${currentUser.email}) and data?\nYour request will be processed within 7 to 30 days.`
+    ));
+    if (!ok) return;
+    btn.disabled = true;
+    try {
+        await addDoc(collection(db, "account_deletion_requests"), {
+            userEmail: currentUser.email,
+            uid: currentUser.uid || '',
+            source: 'web_pwa',
+            status: 'pending',
+            requestedAt: new Date().toISOString()
+        });
+        alert(t(
+            'تم تسجيل طلب حذف حسابك بنجاح. سيتواصل معك فريق الدعم أو يتم الحذف النهائي خلال 30 يوماً بحد أقصى.',
+            'Account deletion request submitted successfully. Your data will be removed within 30 days.'
+        ));
+    } catch (err) {
+        alert(t('تعذر إرسال الطلب حالياً: ', 'Unable to submit request: ') + err.message);
+    } finally {
+        btn.disabled = false;
+    }
+});
+
 // ==========================================
 // === الإشعارات والبروفايل وتتبع الشحنات والفاتورة ===
 // ==========================================
@@ -1917,7 +1971,7 @@ function getReadNotifIds() {
 async function checkUnreadNotifications() {
     if (!currentUser) return;
     try {
-        const snapshot = await getDocs(query(collection(db, "notifications"), where("read", "==", false), limit(25)));
+        const snapshot = await getDocs(query(collection(db, "notifications"), where("read", "==", false), limit(30)));
         const readIds = getReadNotifIds();
         let unreadCount = 0;
 
@@ -1929,8 +1983,9 @@ async function checkUnreadNotifications() {
 
         const notifCountElem = document.getElementById('notifCount');
         const drawerNotifElem = document.getElementById('drawerNotifCount');
-        if (notifCountElem) notifCountElem.textContent = unreadCount;
-        if (drawerNotifElem) drawerNotifElem.textContent = unreadCount;
+        const displayBadge = unreadCount > 99 ? '99+' : String(unreadCount);
+        if (notifCountElem) notifCountElem.textContent = displayBadge;
+        if (drawerNotifElem) drawerNotifElem.textContent = displayBadge;
     } catch (e) { console.error(e); }
 }
 
@@ -1941,27 +1996,47 @@ window.loadNotifications = async function() {
         list.innerHTML = `<p style="text-align:center; color:#888;">${t('يرجى تسجيل الدخول لعرض الإشعارات.', 'Please sign in to view notifications.')}</p>`;
         return;
     }
-    const snapshot = await getDocs(query(collection(db, "notifications"), limit(30)));
-    if (snapshot.empty) {
-        list.innerHTML = `<p style="text-align:center; color:#888;" data-i18n="no_notifs">${t('لا توجد إشعارات حالياً.', 'No notifications currently.')}</p>`;
-        return;
+    try {
+        let snapshot;
+        try {
+            snapshot = await getDocs(query(collection(db, "notifications"), orderBy("createdAt", "desc"), limit(40)));
+        } catch (_) {
+            snapshot = await getDocs(query(collection(db, "notifications"), limit(40)));
+        }
+        if (snapshot.empty) {
+            list.innerHTML = `<p style="text-align:center; color:#888;" data-i18n="no_notifs">${t('لا توجد إشعارات حالياً.', 'No notifications currently.')}</p>`;
+            return;
+        }
+
+        const readIds = new Set(getReadNotifIds());
+        list.innerHTML = '';
+
+        snapshot.forEach(docSnap => {
+            readIds.add(docSnap.id);
+            const n = docSnap.data();
+            list.innerHTML += `<div style="background:#f9f9f9; padding:12px; margin-bottom:10px; border-radius:8px; border-right:4px solid var(--accent);"><h4>${escapeHtml(n.title)}</h4><p>${escapeHtml(n.body)}</p></div>`;
+        });
+
+        localStorage.setItem(`omda_read_notifs_${currentUser.email}`, JSON.stringify([...readIds].slice(-200)));
+        const notifCountElem = document.getElementById('notifCount');
+        const drawerNotifElem = document.getElementById('drawerNotifCount');
+        if (notifCountElem) notifCountElem.textContent = '0';
+        if (drawerNotifElem) drawerNotifElem.textContent = '0';
+    } catch (err) {
+        list.innerHTML = `<p style="text-align:center; color:#b91c1c;">${t('تعذر تحميل الإشعارات حالياً.', 'Failed to load notifications.')}</p>`;
     }
-
-    const readIds = new Set(getReadNotifIds());
-    list.innerHTML = '';
-
-    snapshot.forEach(docSnap => {
-        readIds.add(docSnap.id);
-        const n = docSnap.data();
-        list.innerHTML += `<div style="background:#f9f9f9; padding:12px; margin-bottom:10px; border-radius:8px; border-right:4px solid var(--accent);"><h4>${escapeHtml(n.title)}</h4><p>${escapeHtml(n.body)}</p></div>`;
-    });
-
-    localStorage.setItem(`omda_read_notifs_${currentUser.email}`, JSON.stringify([...readIds].slice(-100)));
-    const notifCountElem = document.getElementById('notifCount');
-    const drawerNotifElem = document.getElementById('drawerNotifCount');
-    if (notifCountElem) notifCountElem.textContent = '0';
-    if (drawerNotifElem) drawerNotifElem.textContent = '0';
 };
+
+function orderCountsTowardCreditDebt(order) {
+    if (!order) return false;
+    const isCredit = order.paymentMethod === 'credit'
+        || order.paymentStatus === 'credit_unpaid'
+        || String(order.paymentType || '').includes('آجل');
+    if (!isCredit) return false;
+    if (order.paymentStatus === 'rejected' || order.paymentStatus === 'verified') return false;
+    if (order.status === 'طلب آجل - بانتظار موافقة الإدارة' || String(order.paymentType || '').includes('بانتظار موافقة')) return false;
+    return true;
+}
 
 window.loadUserProfile = async function() {
     if (!currentUser) return;
@@ -1983,29 +2058,33 @@ window.loadUserProfile = async function() {
     let invoicesHtml = '';
     let userCreditDebit = 0;
 
-    const qOrders = query(collection(db, "orders"), where("userEmail", "==", currentUser.email), limit(40));
-    const ordersSnap = await getDocs(qOrders);
-    
-    ordersSnap.forEach((docSnap) => {
-        const orderId = docSnap.id;
-        const safeId = escapeHtml(orderId);
-        const order = docSnap.data();
-        ordersCache[orderId] = order;
+    try {
+        const qOrders = query(collection(db, "orders"), where("userEmail", "==", currentUser.email), limit(150));
+        const ordersSnap = await getDocs(qOrders);
+        const userOrders = [];
+        ordersSnap.forEach(docSnap => userOrders.push({ id: docSnap.id, ...docSnap.data() }));
+        userOrders.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
 
-        if ((order.paymentType || '').includes('آجل')) {
-            userCreditDebit += Number(order.total || 0);
-        }
+        userOrders.forEach((order) => {
+            const orderId = order.id;
+            const safeId = escapeHtml(orderId);
+            ordersCache[orderId] = order;
 
-        invoicesHtml += `
-            <div style="background:#f9f9f9; padding:12px; margin-bottom:10px; border-radius:6px; border-left:4px solid var(--primary);">
-                ${t('رقم الفاتورة:', 'Invoice #:')} <strong>#${safeId.slice(0,6)}</strong> | ${t('الإجمالي:', 'Total:')} <strong>${escapeHtml(order.total)} ${t('ج.م', 'EGP')}</strong><br>
-                ${t('الحالة:', 'Status:')} <span style="color:green">${escapeHtml(order.status)}</span> | ${t('سيارة التوصيل:', 'Delivery Vehicle:')} <strong>${escapeHtml(order.assignedVehicle || t('قريباً', 'Soon'))}</strong><br>
-                <button onclick="previewInvoice('${safeId}')" style="background:var(--primary); color:#fff; border:none; padding:5px 10px; border-radius:4px; cursor:pointer; margin-top:5px;"><i class="fa-solid fa-eye"></i> ${t('معاينة الفاتورة', 'Preview Invoice')}</button>
-            </div>`;
-    });
+            if (orderCountsTowardCreditDebt(order)) {
+                userCreditDebit += Number(order.total || 0);
+            }
+
+            invoicesHtml += `
+                <div style="background:#f9f9f9; padding:12px; margin-bottom:10px; border-radius:6px; border-left:4px solid var(--primary);">
+                    ${t('رقم الفاتورة:', 'Invoice #:')} <strong>#${safeId.slice(0,6)}</strong> | ${t('الإجمالي:', 'Total:')} <strong>${escapeHtml(order.total)} ${t('ج.م', 'EGP')}</strong><br>
+                    ${t('الحالة:', 'Status:')} <span style="color:green">${escapeHtml(order.status)}</span> | ${t('سيارة التوصيل:', 'Delivery Vehicle:')} <strong>${escapeHtml(order.assignedVehicle || t('قريباً', 'Soon'))}</strong><br>
+                    <button onclick="previewInvoice('${safeId}')" style="background:var(--primary); color:#fff; border:none; padding:5px 10px; border-radius:4px; cursor:pointer; margin-top:5px;"><i class="fa-solid fa-eye"></i> ${t('معاينة الفاتورة', 'Preview Invoice')}</button>
+                </div>`;
+        });
+    } catch (e) { console.warn('تعذر تحميل فواتير المستخدم:', e); }
 
     try {
-        const qPay = query(collection(db, "credit_payments"), where("clientEmail", "==", currentUser.email), limit(40));
+        const qPay = query(collection(db, "credit_payments"), where("clientEmail", "==", currentUser.email), limit(150));
         const paySnap = await getDocs(qPay);
         let userCreditPaid = 0;
         paySnap.forEach(p => { userCreditPaid += Number(p.data().amount || 0); });
@@ -2025,24 +2104,32 @@ window.loadUserProfile = async function() {
         }
     } catch (e) { console.warn(e); }
 
-    const qRfq = query(collection(db, "rfq_orders"), where("userEmail", "==", currentUser.email), limit(30));
-    const rfqSnap = await getDocs(qRfq);
+    try {
+        const qRfq = query(collection(db, "rfq_orders"), where("userEmail", "==", currentUser.email), limit(60));
+        const rfqSnap = await getDocs(qRfq);
 
-    rfqSnap.forEach((docSnap) => {
-        const rfq = docSnap.data();
-        const isSample = rfq.type === 'sample_request' || rfq.incoterm === 'SAMPLE';
-        invoicesHtml += `
-            <div style="background:#f0f7f4; padding:12px; margin-bottom:10px; border-radius:6px; border-left:4px solid #173627;">
-                <span style="background:#173627; color:#fff; padding:2px 6px; border-radius:4px; font-size:0.75rem;"><i class="fa-solid ${isSample ? 'fa-vial' : 'fa-ship'}"></i> ${isSample ? t('طلب عينة فحص', 'Sample Request') : t('طلب تصدير B2B', 'Export B2B Request')}</span>
-                <p style="margin-top:5px; margin-bottom:3px;">${t('المنتج:', 'Product:')} <strong>${escapeHtml(rfq.productTitle)}</strong> | ${t('الكمية:', 'Qty:')} <strong>${escapeHtml(rfq.quantity)} ${isSample ? '' : `${t('طن', 'Tons')} (${escapeHtml(rfq.incoterm)})`}</strong></p>
-                <p style="margin-bottom:3px; font-size:0.85rem; color:#555;">${t('الوجهة:', 'Destination:')} ${escapeHtml(rfq.destination)} | ${t('التاريخ:', 'Date:')} ${escapeHtml(rfq.date || '')}</p>
-                ${t('الحالة:', 'Status:')} <span style="color:#d4af37; font-weight:bold;">${escapeHtml(rfq.status || t('قيد المراجعة والدراسة', 'Under Review'))}</span>
-            </div>`;
-    });
+        rfqSnap.forEach((docSnap) => {
+            const rfq = docSnap.data();
+            const isSample = rfq.type === 'sample_request' || rfq.incoterm === 'SAMPLE';
+            invoicesHtml += `
+                <div style="background:#f0f7f4; padding:12px; margin-bottom:10px; border-radius:6px; border-left:4px solid #173627;">
+                    <span style="background:#173627; color:#fff; padding:2px 6px; border-radius:4px; font-size:0.75rem;"><i class="fa-solid ${isSample ? 'fa-vial' : 'fa-ship'}"></i> ${isSample ? t('طلب عينة فحص', 'Sample Request') : t('طلب تصدير B2B', 'Export B2B Request')}</span>
+                    <p style="margin-top:5px; margin-bottom:3px;">${t('المنتج:', 'Product:')} <strong>${escapeHtml(rfq.productTitle)}</strong> | ${t('الكمية:', 'Qty:')} <strong>${escapeHtml(rfq.quantity)} ${isSample ? '' : `${t('طن', 'Tons')} (${escapeHtml(rfq.incoterm)})`}</strong></p>
+                    <p style="margin-bottom:3px; font-size:0.85rem; color:#555;">${t('الوجهة:', 'Destination:')} ${escapeHtml(rfq.destination)} | ${t('التاريخ:', 'Date:')} ${escapeHtml(rfq.date || '')}</p>
+                    ${t('الحالة:', 'Status:')} <span style="color:#d4af37; font-weight:bold;">${escapeHtml(rfq.status || t('قيد المراجعة والدراسة', 'Under Review'))}</span>
+                </div>`;
+        });
+    } catch (e) { console.warn('تعذر تحميل طلبات التصدير:', e); }
 
     const userInvoicesList = document.getElementById('userInvoicesList');
     if (userInvoicesList) userInvoicesList.innerHTML = invoicesHtml || `<p>${t('لا توجد فواتير أو طلبات تصدير سابقة', 'No previous invoices or export orders')}</p>`;
 };
+
+function canAccessOrder(order) {
+    if (!order || !currentUser?.email) return false;
+    if (isStaffRole(currentUserRole) || isDriverRole(currentUserRole)) return true;
+    return String(order.userEmail || '').trim().toLowerCase() === currentUser.email.trim().toLowerCase();
+}
 
 function renderTrackResultCard(found) {
     const safeId = escapeHtml(found.id);
@@ -2062,10 +2149,16 @@ trackInvoiceBtn?.addEventListener('click', async () => {
     const cleanId = rawInput.replace(/^#/, '');
     const resultBox = document.getElementById('trackResultBox');
     if (!cleanId) return;
+    if (!currentUser?.email) {
+        resultBox.innerHTML = `<p style="color:#b91c1c;">${t('يرجى تسجيل الدخول أولاً لتتبع شحناتك.', 'Please sign in first to track your shipments.')}</p>`;
+        return;
+    }
     resultBox.innerHTML = t('جاري البحث...', 'Searching...');
 
     try {
-        const cachedMatchKey = Object.keys(ordersCache).find(k => k.toLowerCase().startsWith(cleanId.toLowerCase()));
+        const cachedMatchKey = Object.keys(ordersCache).find(k =>
+            k.toLowerCase().startsWith(cleanId.toLowerCase()) && canAccessOrder(ordersCache[k])
+        );
         if (cachedMatchKey) {
             resultBox.innerHTML = renderTrackResultCard({ id: cachedMatchKey, ...ordersCache[cachedMatchKey] });
             return;
@@ -2076,9 +2169,11 @@ trackInvoiceBtn?.addEventListener('click', async () => {
                 const docSnap = await getDoc(doc(db, "orders", cleanId));
                 if (docSnap.exists()) {
                     const found = { id: docSnap.id, ...docSnap.data() };
-                    ordersCache[found.id] = found;
-                    resultBox.innerHTML = renderTrackResultCard(found);
-                    return;
+                    if (canAccessOrder(found)) {
+                        ordersCache[found.id] = found;
+                        resultBox.innerHTML = renderTrackResultCard(found);
+                        return;
+                    }
                 }
             } catch (_) {
             }
@@ -2086,17 +2181,25 @@ trackInvoiceBtn?.addEventListener('click', async () => {
 
         let qSearch;
         if (isStaffRole(currentUserRole)) {
-            qSearch = query(collection(db, "orders"), limit(100));
-        } else if (currentUser?.email) {
-            qSearch = query(collection(db, "orders"), where("userEmail", "==", currentUser.email), limit(50));
+            qSearch = query(collection(db, "orders"), orderBy("createdAt", "desc"), limit(200));
+        } else {
+            qSearch = query(collection(db, "orders"), where("userEmail", "==", currentUser.email), limit(150));
         }
 
         if (qSearch) {
-            const querySnap = await getDocs(qSearch);
+            let querySnap;
+            try {
+                querySnap = await getDocs(qSearch);
+            } catch (_) {
+                querySnap = await getDocs(isStaffRole(currentUserRole)
+                    ? query(collection(db, "orders"), limit(200))
+                    : query(collection(db, "orders"), where("userEmail", "==", currentUser.email), limit(150)));
+            }
             let found = null;
             querySnap.forEach(d => {
                 if (d.id.toLowerCase().startsWith(cleanId.toLowerCase())) {
-                    found = { id: d.id, ...d.data() };
+                    const candidate = { id: d.id, ...d.data() };
+                    if (canAccessOrder(candidate)) found = candidate;
                 }
             });
 
@@ -2107,7 +2210,7 @@ trackInvoiceBtn?.addEventListener('click', async () => {
             }
         }
 
-        resultBox.innerHTML = `<p style="color:red;">${t('لم يتم العثور على شحنة بهذا الرقم.', 'No shipment found with this number.')}</p>`;
+        resultBox.innerHTML = `<p style="color:red;">${t('لم يتم العثور على شحنة بهذا الرقم ضمن حسابك.', 'No shipment found with this number on your account.')}</p>`;
     } catch (err) {
         resultBox.innerHTML = `<p style="color:red;">${t('حدث خطأ في البحث.', 'Error occurred while searching.')}</p>`;
     }
@@ -2120,7 +2223,12 @@ window.previewInvoice = async function(orderId, orderObj = null) {
         try {
             const snap = await getDoc(doc(db, "orders", orderId));
             if (snap.exists()) {
-                order = snap.data();
+                const fetched = snap.data();
+                if (!canAccessOrder(fetched)) {
+                    alert(t('عذراً، لا تملك صلاحية عرض هذه الفاتورة.', 'You do not have permission to view this invoice.'));
+                    return;
+                }
+                order = fetched;
                 ordersCache[orderId] = order;
             }
         } catch (err) {
@@ -2129,7 +2237,7 @@ window.previewInvoice = async function(orderId, orderObj = null) {
         }
     }
 
-    if (!order) {
+    if (!order || (!orderObj && !canAccessOrder(order))) {
         alert(t('تعذر العثور على بيانات هذه الفاتورة.', 'Invoice data not found.'));
         return;
     }
@@ -2142,22 +2250,23 @@ window.previewInvoice = async function(orderId, orderObj = null) {
     if (Array.isArray(order.items)) {
         const groupedItems = {};
         order.items.forEach(item => {
-            const key = item.id || item.name;
+            const unitPrice = Number(item.price || 0);
+            const key = `${item.id || item.name}|${unitPrice}`;
             if (!groupedItems[key]) {
                 groupedItems[key] = {
                     name: item.name || '',
-                    price: Number(item.price || 0),
+                    price: unitPrice,
                     qty: 0
                 };
             }
-            groupedItems[key].qty += 1;
+            groupedItems[key].qty += Math.max(1, Number(item.qty) || 1);
         });
 
         Object.values(groupedItems).forEach(item => {
             itemsHtml += `<tr>
                 <td style="padding:8px; border:1px solid #ddd;">${escapeHtml(item.name)}</td>
                 <td style="padding:8px; border:1px solid #ddd;">${item.qty}</td>
-                <td style="padding:8px; border:1px solid #ddd;">${item.price * item.qty} ${t('ج.م', 'EGP')}</td>
+                <td style="padding:8px; border:1px solid #ddd;">${(item.price * item.qty).toLocaleString()} ${t('ج.م', 'EGP')}</td>
             </tr>`;
         });
     }
@@ -2293,8 +2402,9 @@ window.initUserMap = function() {
         return; 
     }
 
-    const streetLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { 
+    const streetLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { 
         maxZoom: 19,
+        attribution: '&copy; OpenStreetMap contributors',
         keepBuffer: 3,
         updateWhenIdle: true
     });

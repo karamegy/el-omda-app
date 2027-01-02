@@ -2,8 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="UTF-8">
-    <!-- تثبيت حجم التطبيق ومنع التكبير التلقائي عند الكتابة في الشات أو البحث -->
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title data-i18n="page_title">منصة العمدة للأعلاف والحبوب - المتجر المتكامل</title>
 
     <!-- تسريع الاتصال المسبق بالخوادم والخطوط لفتح فوري -->
@@ -109,7 +108,7 @@
                 <span class="drawer-item-left"><i class="fa-solid fa-award"></i> <span data-i18n="nav_quality_specs">شهادات الجودة والعينات</span></span>
             </button>
 
-            <button id="profileBtn" class="drawer-item" style="display:none;" onclick="closeSideMenu(); switchSection('profileSection');">
+            <button id="profileBtn" class="drawer-item" style="display:none;">
                 <span class="drawer-item-left"><i class="fa-solid fa-user-shield"></i> <span data-i18n="nav_profile_track">حسابي وتتبع الشحنات</span></span>
             </button>
 
@@ -118,7 +117,7 @@
                 <span class="drawer-item-left"><i class="fa-solid fa-truck-moving"></i> <span data-i18n="nav_driver_portal">بوابة السائق الميداني</span></span>
             </button>
 
-            <button id="adminBtn" class="drawer-item admin-highlight" style="display:none;" onclick="closeSideMenu(); switchSection('adminSection');">
+            <button id="adminBtn" class="drawer-item admin-highlight" style="display:none;">
                 <span class="drawer-item-left"><i class="fa-solid fa-gauge-high"></i> <span data-i18n="nav_admin_panel">لوحة تحكم الإدارة</span></span>
             </button>
 
@@ -715,10 +714,13 @@
                     </div>
                 </div>
 
-                <div style="margin-top: 12px; border-top: 1px solid var(--border-color); padding-top: 10px;">
-                    <a href="privacy-policy.html" target="_blank" style="color: var(--primary); font-weight: bold; font-size: 0.88rem; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;">
+                <div style="margin-top: 12px; border-top: 1px solid var(--border-color); padding-top: 10px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;">
+                    <a href="privacy-policy.html" target="_blank" rel="noopener noreferrer" style="color: var(--primary); font-weight: bold; font-size: 0.88rem; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;">
                         <i class="fa-solid fa-shield-halved"></i> <span data-i18n="privacy_policy">سياسة الخصوصية وأمان البيانات</span>
                     </a>
+                    <button type="button" id="requestAccountDeletionBtn" style="background:#fef2f2; color:#b91c1c; border:1px solid #fecaca; padding:6px 12px; border-radius:8px; font-weight:700; font-size:0.82rem; cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
+                        <i class="fa-solid fa-user-xmark"></i> <span data-i18n="request_account_deletion">طلب حذف الحساب والبيانات</span>
+                    </button>
                 </div>
             </div>
 
@@ -989,7 +991,6 @@
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
     <script src="https://unpkg.com/leaflet-rotate@0.2.8/dist/leaflet-rotate.js" defer></script>
     <script type="module" src="app.js"></script>
-    <script type="module" src="./omda-admin-core.js"></script>
     <script type="module" src="omda-addons-core.js"></script>
     <script type="module" src="omda-pro-core.js"></script>
     <script type="module" src="./omda-payments-core.js"></script>

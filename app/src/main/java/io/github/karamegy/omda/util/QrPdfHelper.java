@@ -1,5 +1,6 @@
 package io.github.karamegy.omda.util;
 
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
@@ -10,6 +11,8 @@ import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.pdf.PdfDocument;
 import android.net.Uri;
+import android.widget.Toast;
+
 import androidx.core.content.FileProvider;
 
 import com.google.zxing.BarcodeFormat;
@@ -30,24 +33,44 @@ import java.util.Map;
 import io.github.karamegy.omda.data.Models;
 
 /**
- * Native offline QR Code generator + Official A4/A5 Invoice & Report PNG/PDF exporter.
+ * Native offline QR Code generator + Official A4/A5 Invoice & Multi-Page Report PNG/PDF exporter.
  */
 public class QrPdfHelper {
 
+    private static final int MAX_REPORT_BITMAP_HEIGHT = 12000;
+
     public static Bitmap generateQrBitmap(String text, int sizePx) {
+        if (text == null || text.isEmpty() || sizePx <= 0) return null;
         try {
             Map<EncodeHintType, Object> hints = new HashMap<>();
             hints.put(EncodeHintType.MARGIN, 1);
+            hints.put(EncodeHintType.CHARACTER_SET, "UTF-8");
             BitMatrix matrix = new QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, sizePx, sizePx, hints);
-            Bitmap bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888);
-            for (int x = 0; x < sizePx; x++) {
-                for (int y = 0; y < sizePx; y++) {
-                    bmp.setPixel(x, y, matrix.get(x, y) ? Color.parseColor("#173627") : Color.WHITE);
+            int fg = Color.parseColor("#173627");
+            int[] pixels = new int[sizePx * sizePx];
+            for (int y = 0; y < sizePx; y++) {
+                int rowOffset = y * sizePx;
+                for (int x = 0; x < sizePx; x++) {
+                    pixels[rowOffset + x] = matrix.get(x, y) ? fg : Color.WHITE;
                 }
             }
+            Bitmap bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888);
+            bmp.setPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx);
             return bmp;
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    private static final class InvoiceLine {
+        final String name;
+        final double unitPrice;
+        int qty;
+
+        InvoiceLine(String name, double unitPrice, int qty) {
+            this.name = name;
+            this.unitPrice = unitPrice;
+            this.qty = qty;
         }
     }
 
@@ -55,23 +78,30 @@ public class QrPdfHelper {
         int width = isA5 ? 595 : 842;
         int margin = isA5 ? 24 : 36;
         int lineH = isA5 ? 24 : 30;
-        Map<String, Integer> qtyMap = new LinkedHashMap<>();
-        Map<String, Double> priceMap = new LinkedHashMap<>();
-        if (order.items != null) {
+        Map<String, InvoiceLine> grouped = new LinkedHashMap<>();
+        if (order != null && order.items != null) {
             for (Models.OrderItem it : order.items) {
-                String name = it.name != null ? it.name : "صنف";
-                qtyMap.put(name, qtyMap.getOrDefault(name, 0) + 1);
-                priceMap.put(name, it.price);
+                if (it == null) continue;
+                String name = (it.name != null && !it.name.isEmpty()) ? it.name : "صنف";
+                int itemQty = Math.max(1, it.qty);
+                String key = name + "|" + String.format(Locale.US, "%.2f", it.price);
+                InvoiceLine existing = grouped.get(key);
+                if (existing != null) {
+                    existing.qty += itemQty;
+                } else {
+                    grouped.put(key, new InvoiceLine(name, it.price, itemQty));
+                }
             }
         }
-        boolean hasDiscount = order.wholesaleDiscount > 0 || order.couponDiscount > 0;
-        int discountRows = hasDiscount ? 1 + (order.wholesaleDiscount > 0 ? 1 : 0) + (order.couponDiscount > 0 ? 1 : 0) : 0;
+        Models.Order safeOrder = order != null ? order : new Models.Order();
+        boolean hasDiscount = safeOrder.wholesaleDiscount > 0 || safeOrder.couponDiscount > 0;
+        int discountRows = hasDiscount ? 1 + (safeOrder.wholesaleDiscount > 0 ? 1 : 0) + (safeOrder.couponDiscount > 0 ? 1 : 0) : 0;
         int qrSize = isA5 ? 110 : 140;
-        int fixedContentHeight = 55 + 26 + 22 + 22 + (5 * lineH) + lineH + 42
-                + (lineH + 14) + 14 + 32 + (discountRows * lineH) + 40 + qrSize + 70;
-        if (order.transferRef != null && !order.transferRef.isEmpty()) fixedContentHeight += lineH;
-        if (order.weighbridgeNetKg > 0) fixedContentHeight += lineH;
-        int height = Math.max(isA5 ? 720 : 960, fixedContentHeight + qtyMap.size() * lineH);
+        int fixedContentHeight = 55 + 26 + 22 + 22 + (5 * lineH) + lineH + 46
+                + (lineH + 14) + 14 + 32 + (discountRows * lineH) + 40 + qrSize + 80;
+        if (safeOrder.transferRef != null && !safeOrder.transferRef.isEmpty()) fixedContentHeight += lineH;
+        if (safeOrder.weighbridgeNetKg > 0) fixedContentHeight += lineH;
+        int height = Math.min(MAX_REPORT_BITMAP_HEIGHT, Math.max(isA5 ? 720 : 960, fixedContentHeight + grouped.size() * lineH));
 
         Bitmap bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);
@@ -115,29 +145,32 @@ public class QrPdfHelper {
         c.drawLine(margin, y, width - margin, y, linePaint);
         y += 30;
 
-        String shortId = order.id != null && order.id.length() > 6 ? order.id.substring(0, 6) : order.id;
+        String rawId = safeOrder.id != null ? safeOrder.id : "";
+        String shortId = rawId.length() > 6 ? rawId.substring(0, 6) : rawId;
         float metadataWidth = width - (2 * margin);
         c.drawText(fitText(bodyPaint, "رقم الفاتورة: #" + shortId, metadataWidth), width - margin, y, bodyPaint); y += lineH;
-        c.drawText(fitText(bodyPaint, "العميل: " + order.userEmail, metadataWidth), width - margin, y, bodyPaint); y += lineH;
-        c.drawText(fitText(bodyPaint, "الهاتف: " + (order.phone != null ? order.phone : "-"), metadataWidth), width - margin, y, bodyPaint); y += lineH;
-        c.drawText(fitText(bodyPaint, "التاريخ: " + (order.date != null ? order.date : ""), metadataWidth), width - margin, y, bodyPaint); y += lineH;
-        c.drawText(fitText(bodyPaint, "الدفع: " + (order.paymentType != null ? order.paymentType : "-"), metadataWidth), width - margin, y, bodyPaint);
+        c.drawText(fitText(bodyPaint, "العميل: " + (safeOrder.userEmail != null && !safeOrder.userEmail.isEmpty() ? safeOrder.userEmail : "-"), metadataWidth), width - margin, y, bodyPaint); y += lineH;
+        c.drawText(fitText(bodyPaint, "الهاتف: " + (safeOrder.phone != null && !safeOrder.phone.isEmpty() ? safeOrder.phone : "-"), metadataWidth), width - margin, y, bodyPaint); y += lineH;
+        c.drawText(fitText(bodyPaint, "التاريخ: " + (safeOrder.date != null ? safeOrder.date : ""), metadataWidth), width - margin, y, bodyPaint); y += lineH;
+        c.drawText(fitText(bodyPaint, "الدفع: " + (safeOrder.paymentType != null && !safeOrder.paymentType.isEmpty() ? safeOrder.paymentType : "-"), metadataWidth), width - margin, y, bodyPaint);
         y += lineH;
 
-        if (order.transferRef != null && !order.transferRef.isEmpty()) {
-            c.drawText(fitText(bodyPaint, "مرجع التحويل: " + order.transferRef, metadataWidth), width - margin, y, bodyPaint);
+        if (safeOrder.transferRef != null && !safeOrder.transferRef.isEmpty()) {
+            c.drawText(fitText(bodyPaint, "مرجع التحويل: " + safeOrder.transferRef, metadataWidth), width - margin, y, bodyPaint);
             y += lineH;
         }
 
         Paint statusBg = new Paint(Paint.ANTI_ALIAS_FLAG);
-        statusBg.setColor(order.isVerifiedPaid() ? Color.parseColor("#15803D")
-                : (order.isPendingReview() ? Color.parseColor("#7C3AED") : Color.parseColor("#B45309")));
-        c.drawRoundRect(margin, y - lineH + 5, width - margin, y + 5, 8, 8, statusBg);
+        int statusColor = safeOrder.isVerifiedPaid() ? Color.parseColor("#15803D")
+                : (safeOrder.isRejectedPayment() ? Color.parseColor("#DC2626")
+                : (safeOrder.isPendingReview() ? Color.parseColor("#7C3AED") : Color.parseColor("#B45309")));
+        statusBg.setColor(statusColor);
+        c.drawRoundRect(margin, y - lineH + 4, width - margin, y + 10, 8, 8, statusBg);
         Paint statusText = new Paint(bodyPaint);
         statusText.setColor(Color.WHITE);
         statusText.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-        c.drawText(fitText(statusText, "حالة الدفع: " + order.paymentInvoiceText(), metadataWidth - 16), width - margin - 8, y, statusText);
-        y += lineH + 12;
+        c.drawText(fitText(statusText, "حالة الدفع: " + safeOrder.paymentInvoiceText(), metadataWidth - 16), width - margin - 8, y, statusText);
+        y += lineH + 16;
 
         Paint thBg = new Paint();
         thBg.setColor(Color.parseColor("#173627"));
@@ -159,11 +192,9 @@ public class QrPdfHelper {
         float amountColumnWidth = contentWidth * 0.34f;
         float nameColumnWidth = contentWidth - amountColumnWidth - 24;
 
-        for (Map.Entry<String, Integer> entry : qtyMap.entrySet()) {
-            String name = entry.getKey();
-            int q = entry.getValue();
-            double lineSum = q * (priceMap.containsKey(name) ? priceMap.get(name) : 0);
-            c.drawText(fitText(bodyPaint, name + " (×" + q + ")", nameColumnWidth), width - margin - 10, y, bodyPaint);
+        for (InvoiceLine line : grouped.values()) {
+            double lineSum = line.qty * line.unitPrice;
+            c.drawText(fitText(bodyPaint, line.name + " (×" + line.qty + ")", nameColumnWidth), width - margin - 10, y, bodyPaint);
             c.drawText(fitText(leftBody, String.format(Locale.US, "%,.0f ج.م", lineSum), amountColumnWidth), margin + 10, y, leftBody);
             y += lineH;
         }
@@ -176,18 +207,18 @@ public class QrPdfHelper {
             Paint summaryPaint = new Paint(bodyPaint);
             Paint summaryAmount = new Paint(leftBody);
             c.drawText("المجموع الفرعي", width - margin - 10, y, summaryPaint);
-            c.drawText(fitText(summaryAmount, String.format(Locale.US, "%,.0f ج.م", order.subtotal), amountColumnWidth), margin + 10, y, summaryAmount);
+            c.drawText(fitText(summaryAmount, String.format(Locale.US, "%,.0f ج.م", safeOrder.subtotal), amountColumnWidth), margin + 10, y, summaryAmount);
             y += lineH;
-            if (order.wholesaleDiscount > 0) {
+            if (safeOrder.wholesaleDiscount > 0) {
                 c.drawText("خصم الجملة", width - margin - 10, y, summaryPaint);
-                c.drawText(fitText(summaryAmount, String.format(Locale.US, "-%,.0f ج.م", order.wholesaleDiscount), amountColumnWidth), margin + 10, y, summaryAmount);
+                c.drawText(fitText(summaryAmount, String.format(Locale.US, "-%,.0f ج.م", safeOrder.wholesaleDiscount), amountColumnWidth), margin + 10, y, summaryAmount);
                 y += lineH;
             }
-            if (order.couponDiscount > 0) {
-                String couponLabel = order.couponCode == null || order.couponCode.isEmpty()
-                        ? "خصم الكوبون" : "خصم الكوبون (" + order.couponCode + ")";
+            if (safeOrder.couponDiscount > 0) {
+                String couponLabel = safeOrder.couponCode == null || safeOrder.couponCode.isEmpty()
+                        ? "خصم الكوبون" : "خصم الكوبون (" + safeOrder.couponCode + ")";
                 c.drawText(fitText(summaryPaint, couponLabel, nameColumnWidth), width - margin - 10, y, summaryPaint);
-                c.drawText(fitText(summaryAmount, String.format(Locale.US, "-%,.0f ج.م", order.couponDiscount), amountColumnWidth), margin + 10, y, summaryAmount);
+                c.drawText(fitText(summaryAmount, String.format(Locale.US, "-%,.0f ج.م", safeOrder.couponDiscount), amountColumnWidth), margin + 10, y, summaryAmount);
                 y += lineH;
             }
             y += 4;
@@ -195,18 +226,23 @@ public class QrPdfHelper {
 
         Paint totalPaint = new Paint(titlePaint);
         totalPaint.setTextAlign(Paint.Align.RIGHT);
-        c.drawText(String.format(Locale.US, "الإجمالي النهائي: %,.0f ج.م", order.total), width - margin, y, totalPaint);
+        c.drawText(String.format(Locale.US, "الإجمالي النهائي: %,.0f ج.م", safeOrder.total), width - margin, y, totalPaint);
         y += 28;
 
-        if (order.weighbridgeNetKg > 0) {
-            c.drawText(String.format(Locale.US, "وزن البسكول الصافي: %,.0f كجم", order.weighbridgeNetKg), width - margin, y, bodyPaint);
-            y += lineH;
+        if (safeOrder.weighbridgeNetKg > 0) {
+            c.drawText(String.format(Locale.US, "وزن البسكول الصافي: %,.0f كجم", safeOrder.weighbridgeNetKg), width - margin, y, bodyPaint);
         }
 
-        String payCode = order.isVerifiedPaid() ? "VERIFIED" : (order.isPendingReview() ? "PENDING" : "UNPAID");
-        Bitmap qr = generateQrBitmap("OMDA-INV:" + order.id + "|TOTAL:" + order.total + "|PAY:" + payCode, qrSize);
+        String payCode = safeOrder.isVerifiedPaid() ? "VERIFIED"
+                : (safeOrder.isRejectedPayment() ? "REJECTED"
+                : (safeOrder.isPendingReview() ? "PENDING" : "UNPAID"));
+        Bitmap qr = generateQrBitmap("OMDA-INV:" + rawId + "|TOTAL:" + safeOrder.total + "|PAY:" + payCode, qrSize);
         if (qr != null) {
-            c.drawBitmap(qr, margin, height - qr.getHeight() - 36, null);
+            try {
+                c.drawBitmap(qr, margin, height - qr.getHeight() - 36, null);
+            } finally {
+                if (!qr.isRecycled()) qr.recycle();
+            }
         }
 
         subPaint.setTextAlign(Paint.Align.RIGHT);
@@ -215,7 +251,8 @@ public class QrPdfHelper {
     }
 
     private static String fitText(Paint paint, String value, float maxWidth) {
-        if (paint.measureText(value) <= maxWidth) return value;
+        if (value == null) return "";
+        if (maxWidth <= 0 || paint.measureText(value) <= maxWidth) return value;
         String suffix = "…";
         int end = value.length();
         while (end > 0 && paint.measureText(value.substring(0, end) + suffix) > maxWidth) {
@@ -228,7 +265,9 @@ public class QrPdfHelper {
         int width = isA5 ? 595 : 842;
         int margin = isA5 ? 22 : 34;
         int rowH = isA5 ? 26 : 30;
-        int height = Math.max(isA5 ? 760 : 1020, 260 + (rows.size() * rowH));
+        int safeCount = rows != null ? rows.size() : 0;
+        int maxRows = Math.min(safeCount, (MAX_REPORT_BITMAP_HEIGHT - 260) / rowH);
+        int height = Math.max(isA5 ? 760 : 1020, 260 + (maxRows * rowH));
         Bitmap bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);
         c.drawColor(Color.WHITE);
@@ -250,10 +289,12 @@ public class QrPdfHelper {
         sub.setTextSize(isA5 ? 13f : 16f);
         sub.setTextAlign(Paint.Align.CENTER);
 
+        float usableWidth = width - (2f * margin) - 12f;
         int y = 55;
         c.drawText("مؤسسة الإخلاص للأعلاف الطبيعية والحبوب", width / 2f, y, head);
         y += 26;
-        c.drawText(title + " — " + subtitle, width / 2f, y, sub);
+        String safeTitle = (title != null ? title : "") + " — " + (subtitle != null ? subtitle : "");
+        c.drawText(fitText(sub, safeTitle, usableWidth), width / 2f, y, sub);
         y += 22;
         String dateStr = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new Date());
         c.drawText("تاريخ التصدير: " + dateStr + " | المقاس: " + (isA5 ? "A5" : "A4"), width / 2f, y, sub);
@@ -267,58 +308,108 @@ public class QrPdfHelper {
         Paint zebra = new Paint();
         zebra.setColor(Color.parseColor("#F1F5F9"));
 
-        for (int i = 0; i < rows.size(); i++) {
+        for (int i = 0; i < maxRows; i++) {
             if (i % 2 == 1) {
                 c.drawRect(margin, y - rowH + 8, width - margin, y + 8, zebra);
             }
-            c.drawText(rows.get(i), width - margin - 6, y, rowPaint);
+            c.drawText(fitText(rowPaint, rows.get(i), usableWidth), width - margin - 6, y, rowPaint);
             y += rowH;
         }
         return bmp;
     }
 
+    private static File prepareShareFile(Context ctx, String rawName, String ext) {
+        File dir = new File(ctx.getCacheDir(), "share");
+        if (!dir.exists()) dir.mkdirs();
+        // Prune temporary share exports older than 24 hours
+        File[] existing = dir.listFiles();
+        if (existing != null) {
+            long cutoff = System.currentTimeMillis() - (24L * 60L * 60L * 1000L);
+            for (File f : existing) {
+                if (f.isFile() && f.lastModified() < cutoff) {
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                }
+            }
+        }
+        String cleanName = (rawName != null ? rawName : "omda_export").replaceAll("[^a-zA-Z0-9._-]", "_");
+        if (cleanName.isEmpty()) cleanName = "omda_export";
+        return new File(dir, cleanName + "." + ext);
+    }
+
     public static void shareBitmapAsPng(Context ctx, Bitmap bmp, String fileName, String shareTitle) {
+        if (ctx == null || bmp == null) return;
         try {
-            File file = new File(ctx.getCacheDir(), fileName + ".png");
+            File file = prepareShareFile(ctx, fileName, "png");
             try (FileOutputStream fos = new FileOutputStream(file)) {
                 bmp.compress(Bitmap.CompressFormat.PNG, 95, fos);
             }
             shareFile(ctx, file, "image/png", shareTitle);
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            Toast.makeText(ctx, "تعذر تصدير الصورة: " + (e.getMessage() != null ? e.getMessage() : ""), Toast.LENGTH_SHORT).show();
+        }
     }
 
     public static void shareBitmapAsPdf(Context ctx, Bitmap bmp, String fileName, String shareTitle, boolean isA5) {
+        if (ctx == null || bmp == null) return;
+        PdfDocument pdf = new PdfDocument();
         try {
             int pageW = isA5 ? 420 : 595;
             int pageH = isA5 ? 595 : 842;
-            PdfDocument pdf = new PdfDocument();
-            PdfDocument.PageInfo info = new PdfDocument.PageInfo.Builder(pageW, pageH, 1).create();
-            PdfDocument.Page page = pdf.startPage(info);
-            Rect src = new Rect(0, 0, bmp.getWidth(), bmp.getHeight());
-            float scale = Math.min((float) (pageW - 20) / bmp.getWidth(), (float) (pageH - 20) / bmp.getHeight());
-            int dstW = Math.round(bmp.getWidth() * scale);
-            int dstH = Math.round(bmp.getHeight() * scale);
-            Rect dst = new Rect(10, 10, 10 + dstW, 10 + dstH);
-            page.getCanvas().drawColor(Color.WHITE);
-            page.getCanvas().drawBitmap(bmp, src, dst, null);
-            pdf.finishPage(page);
+            int margin = 10;
+            int contentW = pageW - (2 * margin);
+            int contentH = pageH - (2 * margin);
 
-            File file = new File(ctx.getCacheDir(), fileName + ".pdf");
+            // Fit width cleanly and paginate tall reports across multiple crisp pages
+            float scale = (float) contentW / bmp.getWidth();
+            int scaledTotalH = Math.round(bmp.getHeight() * scale);
+
+            if (scaledTotalH <= contentH) {
+                PdfDocument.PageInfo info = new PdfDocument.PageInfo.Builder(pageW, pageH, 1).create();
+                PdfDocument.Page page = pdf.startPage(info);
+                page.getCanvas().drawColor(Color.WHITE);
+                Rect src = new Rect(0, 0, bmp.getWidth(), bmp.getHeight());
+                Rect dst = new Rect(margin, margin, margin + contentW, margin + scaledTotalH);
+                page.getCanvas().drawBitmap(bmp, src, dst, null);
+                pdf.finishPage(page);
+            } else {
+                int srcSliceH = Math.max(1, Math.round(contentH / scale));
+                int pageNum = 1;
+                for (int top = 0; top < bmp.getHeight(); top += srcSliceH) {
+                    int bottom = Math.min(bmp.getHeight(), top + srcSliceH);
+                    int dstH = Math.round((bottom - top) * scale);
+                    PdfDocument.PageInfo info = new PdfDocument.PageInfo.Builder(pageW, pageH, pageNum++).create();
+                    PdfDocument.Page page = pdf.startPage(info);
+                    page.getCanvas().drawColor(Color.WHITE);
+                    Rect src = new Rect(0, top, bmp.getWidth(), bottom);
+                    Rect dst = new Rect(margin, margin, margin + contentW, margin + dstH);
+                    page.getCanvas().drawBitmap(bmp, src, dst, null);
+                    pdf.finishPage(page);
+                }
+            }
+
+            File file = prepareShareFile(ctx, fileName, "pdf");
             try (FileOutputStream fos = new FileOutputStream(file)) {
                 pdf.writeTo(fos);
             }
-            pdf.close();
             shareFile(ctx, file, "application/pdf", shareTitle);
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            Toast.makeText(ctx, "تعذر تصدير ملف PDF: " + (e.getMessage() != null ? e.getMessage() : ""), Toast.LENGTH_SHORT).show();
+        } finally {
+            pdf.close();
+        }
     }
 
     private static void shareFile(Context ctx, File file, String mime, String title) {
-        Uri uri = FileProvider.getUriForFile(ctx, "io.github.karamegy.omda.fileprovider", file);
+        Uri uri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", file);
         Intent intent = new Intent(Intent.ACTION_SEND);
         intent.setType(mime);
         intent.putExtra(Intent.EXTRA_STREAM, uri);
         intent.putExtra(Intent.EXTRA_SUBJECT, title);
+        intent.setClipData(ClipData.newRawUri(title, uri));
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        ctx.startActivity(Intent.createChooser(intent, title));
+        Intent chooser = Intent.createChooser(intent, title);
+        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        ctx.startActivity(chooser);
     }
 }

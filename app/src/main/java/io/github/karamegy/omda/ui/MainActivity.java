@@ -1,11 +1,14 @@
 package io.github.karamegy.omda.ui;
 
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.Color;
+import android.content.pm.ResolveInfo;
+import android.graphics.Typeface;
 import android.net.ConnectivityManager;
-import android.net.NetworkInfo;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.Editable;
@@ -18,8 +21,10 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
@@ -61,10 +66,13 @@ public class MainActivity extends AppCompatActivity {
     public static final String SEC_DRIVER = "driver";
     public static final String SEC_ADMIN = "admin";
 
+    private static final String STATE_SECTION = "omda_current_section";
+
     private DrawerLayout drawerLayout;
     private LinearLayout drawerMenuContainer;
     private TextView tvDrawerUserInfo, tvCartBadge, tvNotifBadge, btnLangToggle, tvHeaderBrand;
     private TextView tvNavHome, tvNavCategories, tvNavMarket, tvNavProfile;
+    private TextView tvDrawerCartItem;
     private EditText etGlobalSearch;
     private View networkStatusDot, headerSearchBar;
     private Button btnDrawerAuth;
@@ -74,6 +82,8 @@ public class MainActivity extends AppCompatActivity {
     private String pendingSampleProduct = "";
     private GoogleSignInClient googleSignInClient;
     private ActivityResultLauncher<Intent> googleSignInLauncher;
+    private ConnectivityManager connectivityManager;
+    private ConnectivityManager.NetworkCallback networkCallback;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -82,17 +92,91 @@ public class MainActivity extends AppCompatActivity {
         applyDirection();
         setContentView(R.layout.activity_main);
 
+        if (savedInstanceState != null) {
+            currentSection = savedInstanceState.getString(STATE_SECTION, SEC_STORE);
+        }
+
         bindViews();
         applySystemBarInsets();
         setupGoogleSignIn();
         setupListeners();
-        updateNetworkIndicator();
+        setupBackNavigation();
+        registerLiveNetworkCallback();
+        rebuildDrawerMenu();
         refreshCartBadge();
         loadConfigsAndAuth();
 
         if (savedInstanceState == null) {
+            if (!handleIncomingDeepLink(getIntent())) {
+                navigateTo(SEC_STORE);
+            }
+        } else {
+            syncChromeForSection(currentSection);
+            enforceRestoredSectionAccess();
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putString(STATE_SECTION, currentSection);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingDeepLink(intent);
+    }
+
+    @Override
+    protected void onDestroy() {
+        unregisterLiveNetworkCallback();
+        super.onDestroy();
+    }
+
+    private boolean handleIncomingDeepLink(Intent intent) {
+        if (intent == null || intent.getData() == null) return false;
+        Uri data = intent.getData();
+        String path = data.getPath() != null ? data.getPath() : "";
+        if (path.contains("privacy-policy")) {
+            openUrlInExternalBrowser(data.toString());
+            return false;
+        }
+        String sec = data.getQueryParameter("section");
+        if (sec != null && !sec.trim().isEmpty()) {
+            navigateTo(sec.trim());
+            return true;
+        }
+        return false;
+    }
+
+    private void enforceRestoredSectionAccess() {
+        if (SEC_ADMIN.equals(currentSection) && !FirebaseRepo.isStaff()) {
+            navigateTo(SEC_STORE);
+        } else if (SEC_DRIVER.equals(currentSection) && !FirebaseRepo.isDriver()) {
+            navigateTo(SEC_STORE);
+        } else if (SEC_PROFILE.equals(currentSection) && FirebaseRepo.currentUser() == null) {
             navigateTo(SEC_STORE);
         }
+    }
+
+    private void setupBackNavigation() {
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (drawerLayout != null && drawerLayout.isDrawerOpen(GravityCompat.START)) {
+                    drawerLayout.closeDrawer(GravityCompat.START);
+                    return;
+                }
+                if (!SEC_STORE.equals(currentSection)) {
+                    navigateTo(SEC_STORE);
+                    return;
+                }
+                setEnabled(false);
+                getOnBackPressedDispatcher().onBackPressed();
+            }
+        });
     }
 
     private void applyDirection() {
@@ -169,6 +253,7 @@ public class MainActivity extends AppCompatActivity {
         googleSignInLauncher = registerForActivityResult(
                 new ActivityResultContracts.StartActivityForResult(),
                 result -> {
+                    if (isFinishing() || isDestroyed()) return;
                     Task<GoogleSignInAccount> task = GoogleSignIn.getSignedInAccountFromIntent(result.getData());
                     try {
                         GoogleSignInAccount account = task.getResult(ApiException.class);
@@ -176,10 +261,14 @@ public class MainActivity extends AppCompatActivity {
                             AuthCredential cred = GoogleAuthProvider.getCredential(account.getIdToken(), null);
                             FirebaseAuth.getInstance().signInWithCredential(cred)
                                     .addOnSuccessListener(authResult -> {
+                                        if (isFinishing() || isDestroyed()) return;
                                         UiKit.toast(this, I18n.t("تم تسجيل الدخول بجوجل بنجاح!", "Signed in with Google!"));
                                         loadConfigsAndAuth();
                                     })
-                                    .addOnFailureListener(e -> UiKit.toast(this, "Firebase Auth: " + e.getMessage()));
+                                    .addOnFailureListener(e -> {
+                                        if (isFinishing() || isDestroyed()) return;
+                                        UiKit.toast(this, "Firebase Auth: " + FirebaseRepo.errMsg(e));
+                                    });
                         }
                     } catch (ApiException e) {
                         UiKit.toast(this, I18n.t("لم يكتمل تسجيل الدخول بجوجل: ", "Google sign-in failed: ") + e.getStatusCode());
@@ -206,9 +295,11 @@ public class MainActivity extends AppCompatActivity {
             drawerLayout.closeDrawers();
             if (FirebaseRepo.currentUser() != null) {
                 FirebaseAuth.getInstance().signOut();
-                googleSignInClient.signOut();
-                FirebaseRepo.currentRole = "customer";
-                FirebaseRepo.currentPhone = "";
+                if (googleSignInClient != null) googleSignInClient.signOut();
+                FirebaseRepo.resetSession();
+                LocalCache.clearUserSession(this);
+                tvNotifBadge.setVisibility(View.GONE);
+                refreshCartBadge();
                 UiKit.toast(this, I18n.t("تم تسجيل الخروج بنجاح", "Signed out"));
                 rebuildDrawerMenu();
                 navigateTo(SEC_STORE);
@@ -235,23 +326,35 @@ public class MainActivity extends AppCompatActivity {
             @Override public void onError(String error) {}
         });
         FirebaseRepo.fetchExportSettings(new FirebaseRepo.DataCallback<Models.ExportSettings>() {
-            @Override public void onSuccess(Models.ExportSettings data) { rebuildDrawerMenu(); }
+            @Override public void onSuccess(Models.ExportSettings data) {
+                if (isFinishing() || isDestroyed()) return;
+                rebuildDrawerMenu();
+                Fragment f = getSupportFragmentManager().findFragmentById(R.id.fragmentContainer);
+                if (f instanceof StoreFragment) {
+                    ((StoreFragment) f).syncExportBannerVisibility();
+                }
+            }
             @Override public void onError(String error) {}
         });
         FirebaseRepo.fetchCurrentUserProfile(new FirebaseRepo.DataCallback<Models.UserAccount>() {
             @Override
             public void onSuccess(Models.UserAccount data) {
+                if (isFinishing() || isDestroyed()) return;
                 rebuildDrawerMenu();
                 checkUnreadNotifications();
+                enforceRestoredSectionAccess();
             }
             @Override
             public void onError(String error) {
+                if (isFinishing() || isDestroyed()) return;
                 rebuildDrawerMenu();
+                enforceRestoredSectionAccess();
             }
         });
     }
 
     public void rebuildDrawerMenu() {
+        if (drawerMenuContainer == null) return;
         drawerMenuContainer.removeAllViews();
         FirebaseUser u = FirebaseRepo.currentUser();
         if (u != null) {
@@ -277,21 +380,46 @@ public class MainActivity extends AppCompatActivity {
         if (u != null && FirebaseRepo.isStaff()) {
             addDrawerItem(I18n.t("لوحة تحكم الإدارة الشاملة", "Admin Control Center"), true, () -> navigateTo(SEC_ADMIN));
         }
-        addDrawerItem(I18n.t("سلة المشتريات (" + LocalCache.getTotalCartCount(this) + ")", "Shopping Cart (" + LocalCache.getTotalCartCount(this) + ")"), false, this::openCartSheet);
+        int cartCount = LocalCache.getTotalCartCount(this);
+        tvDrawerCartItem = addDrawerItem(
+                I18n.t("سلة المشتريات (" + cartCount + ")", "Shopping Cart (" + cartCount + ")"),
+                false, this::openCartSheet);
         addDrawerItem(I18n.t("الإشعارات والرسائل", "Notifications"), false, this::openNotificationsDialog);
         addDrawerItem(I18n.t("Switch to English", "التبديل إلى العربية"), false, () -> {
             I18n.toggle(this);
             recreate();
         });
-        addDrawerItem(I18n.t("سياسة الخصوصية والأمان", "Privacy & Security Policy"), false, () -> {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.privacy_policy_url))));
-        });
+        addDrawerItem(I18n.t("سياسة الخصوصية والأمان", "Privacy & Security Policy"), false, () ->
+                openUrlInExternalBrowser(getString(R.string.privacy_policy_url)));
     }
 
-    private void addDrawerItem(String title, boolean highlight, Runnable action) {
+    /** Opens web links strictly in an external browser, preventing MainActivity's App Link filter from hijacking Privacy Policy. */
+    public void openUrlInExternalBrowser(String url) {
+        if (url == null || url.trim().isEmpty()) return;
+        try {
+            Uri uri = Uri.parse(url.trim());
+            Intent baseIntent = new Intent(Intent.ACTION_VIEW, uri);
+            baseIntent.addCategory(Intent.CATEGORY_BROWSABLE);
+            List<ResolveInfo> resolved = getPackageManager().queryIntentActivities(baseIntent, 0);
+            String myPkg = getPackageName();
+            for (ResolveInfo info : resolved) {
+                if (info.activityInfo != null && !myPkg.equals(info.activityInfo.packageName)) {
+                    Intent ext = new Intent(Intent.ACTION_VIEW, uri);
+                    ext.setPackage(info.activityInfo.packageName);
+                    startActivity(ext);
+                    return;
+                }
+            }
+            startActivity(Intent.createChooser(baseIntent, I18n.t("فتح عبر المتصفح", "Open in browser")));
+        } catch (ActivityNotFoundException | SecurityException e) {
+            UiKit.toast(this, I18n.t("لم يتم العثور على متصفح لفتح الرابط.", "No browser found to open link."));
+        }
+    }
+
+    private TextView addDrawerItem(String title, boolean highlight, Runnable action) {
         TextView tv = new TextView(this);
         tv.setText(title);
-        tv.setTextColor(ContextCompat.getColor(this, highlight ? R.color.royal_gold : R.color.text_primary));
+        tv.setTextColor(ContextCompat.getColor(this, highlight ? R.color.royal_gold_bright : R.color.text_primary));
         tv.setTextSize(14f);
         tv.setBackgroundResource(highlight ? R.drawable.bg_badge_emerald : R.drawable.bg_card_luxury);
         int p = UiKit.dp(this, 13);
@@ -305,6 +433,12 @@ public class MainActivity extends AppCompatActivity {
             action.run();
         });
         drawerMenuContainer.addView(tv);
+        return tv;
+    }
+
+    private void syncChromeForSection(String section) {
+        headerSearchBar.setVisibility(SEC_STORE.equals(section) ? View.VISIBLE : View.GONE);
+        updateBottomNavTint(section);
     }
 
     public void navigateTo(String section) {
@@ -320,10 +454,16 @@ public class MainActivity extends AppCompatActivity {
             UiKit.toast(this, I18n.t("لوحة التحكم مخصصة للإدارة والموظفين فقط.", "Staff & admins only."));
             return;
         }
+        if (SEC_EXPORT.equals(section) && !FirebaseRepo.exportSettings.enabled && !FirebaseRepo.isStaff()) {
+            UiKit.toast(this, I18n.t("بوابة التصدير غير مفعلة حالياً.", "Export portal is currently disabled."));
+            return;
+        }
 
         currentSection = section;
-        headerSearchBar.setVisibility(SEC_STORE.equals(section) ? View.VISIBLE : View.GONE);
-        updateBottomNavTint(section);
+        if (SEC_STORE.equals(section) && etGlobalSearch != null && etGlobalSearch.getText().length() > 0) {
+            etGlobalSearch.setText("");
+        }
+        syncChromeForSection(section);
 
         Fragment frag;
         switch (section) {
@@ -355,33 +495,82 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void updateBottomNavTint(String sec) {
-        int gold = ContextCompat.getColor(this, R.color.royal_gold);
+        int activeColor = ContextCompat.getColor(this, R.color.royal_gold_text);
         int dim = ContextCompat.getColor(this, R.color.text_secondary);
-        tvNavHome.setTextColor(SEC_STORE.equals(sec) ? gold : dim);
-        tvNavCategories.setTextColor(SEC_CATEGORIES.equals(sec) ? gold : dim);
-        tvNavMarket.setTextColor(SEC_MARKET.equals(sec) ? gold : dim);
-        tvNavProfile.setTextColor(SEC_PROFILE.equals(sec) ? gold : dim);
+        setNavLabelStyle(tvNavHome, SEC_STORE.equals(sec), activeColor, dim);
+        setNavLabelStyle(tvNavCategories, SEC_CATEGORIES.equals(sec), activeColor, dim);
+        setNavLabelStyle(tvNavMarket, SEC_MARKET.equals(sec), activeColor, dim);
+        setNavLabelStyle(tvNavProfile, SEC_PROFILE.equals(sec), activeColor, dim);
+    }
+
+    private void setNavLabelStyle(TextView tv, boolean active, int activeColor, int dimColor) {
+        if (tv == null) return;
+        tv.setTextColor(active ? activeColor : dimColor);
+        tv.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
     }
 
     public void refreshCartBadge() {
         int count = LocalCache.getTotalCartCount(this);
-        tvCartBadge.setText(String.valueOf(count));
+        tvCartBadge.setText(count > 99 ? "99+" : String.valueOf(count));
         tvCartBadge.setVisibility(count > 0 ? View.VISIBLE : View.GONE);
+        if (tvDrawerCartItem != null) {
+            tvDrawerCartItem.setText(I18n.t("سلة المشتريات (" + count + ")", "Shopping Cart (" + count + ")"));
+        }
     }
 
     public void openCartSheet() {
+        if (isFinishing() || isDestroyed() || getSupportFragmentManager().isStateSaved()) return;
+        if (getSupportFragmentManager().findFragmentByTag("cart_sheet") != null) return;
         CartBottomSheet sheet = new CartBottomSheet();
         sheet.show(getSupportFragmentManager(), "cart_sheet");
     }
 
+    private void registerLiveNetworkCallback() {
+        updateNetworkIndicator();
+        try {
+            connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (connectivityManager != null) {
+                networkCallback = new ConnectivityManager.NetworkCallback() {
+                    @Override public void onAvailable(@NonNull Network network) {
+                        runOnUiThread(() -> setNetworkDot(true));
+                    }
+                    @Override public void onLost(@NonNull Network network) {
+                        runOnUiThread(() -> updateNetworkIndicator());
+                    }
+                };
+                connectivityManager.registerDefaultNetworkCallback(networkCallback);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void unregisterLiveNetworkCallback() {
+        if (connectivityManager != null && networkCallback != null) {
+            try { connectivityManager.unregisterNetworkCallback(networkCallback); } catch (Exception ignored) {}
+            networkCallback = null;
+        }
+    }
+
     private void updateNetworkIndicator() {
-        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-        NetworkInfo ni = cm != null ? cm.getActiveNetworkInfo() : null;
-        boolean online = ni != null && ni.isConnected();
-        networkStatusDot.setBackgroundResource(online ? R.drawable.bg_status_dot_online : R.drawable.bg_status_dot_offline);
+        boolean online = false;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null) {
+                Network active = cm.getActiveNetwork();
+                NetworkCapabilities caps = active != null ? cm.getNetworkCapabilities(active) : null;
+                online = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+            }
+        } catch (Exception ignored) {}
+        setNetworkDot(online);
+    }
+
+    private void setNetworkDot(boolean online) {
+        if (networkStatusDot != null) {
+            networkStatusDot.setBackgroundResource(online ? R.drawable.bg_status_dot_online : R.drawable.bg_status_dot_offline);
+        }
     }
 
     public void showAuthDialog() {
+        if (isFinishing() || isDestroyed()) return;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(ContextCompat.getColor(this, R.color.black_room_card));
@@ -399,11 +588,22 @@ public class MainActivity extends AppCompatActivity {
         root.addView(etEmail);
         root.addView(etPass);
         Button btnEmailLogin = UiKit.emeraldButton(this, I18n.t("تسجيل الدخول", "Sign In"));
+        Button btnSignUp = UiKit.coloredButton(this, I18n.t("إنشاء حساب جديد", "Create Account"), 0xFF0284C7, 0xFFFFFFFF);
+        Button btnForgot = UiKit.coloredButton(this, I18n.t("نسيت كلمة المرور؟", "Forgot Password?"), 0xFF475569, 0xFFFFFFFF);
+        LinearLayout extraRow = UiKit.row(this);
+        LinearLayout.LayoutParams halfLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        halfLp.setMarginEnd(UiKit.dp(this, 6));
+        btnSignUp.setLayoutParams(halfLp);
+        btnForgot.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        extraRow.addView(btnSignUp);
+        extraRow.addView(btnForgot);
+
         root.addView(btnEmailLogin);
+        root.addView(extraRow);
 
         AlertDialog dialog = new AlertDialog.Builder(this).setView(root).create();
         btnGoogle.setOnClickListener(v -> {
-            dialog.dismiss();
+            if (dialog.isShowing()) dialog.dismiss();
             googleSignInLauncher.launch(googleSignInClient.getSignInIntent());
         });
         btnEmailLogin.setOnClickListener(v -> {
@@ -416,13 +616,55 @@ public class MainActivity extends AppCompatActivity {
             btnEmailLogin.setEnabled(false);
             FirebaseAuth.getInstance().signInWithEmailAndPassword(em, pw)
                     .addOnSuccessListener(res -> {
-                        dialog.dismiss();
+                        if (isFinishing() || isDestroyed()) return;
+                        if (dialog.isShowing()) dialog.dismiss();
                         UiKit.toast(this, I18n.t("تم تسجيل الدخول بنجاح!", "Signed in!"));
                         loadConfigsAndAuth();
                     })
                     .addOnFailureListener(e -> {
+                        if (isFinishing() || isDestroyed()) return;
                         btnEmailLogin.setEnabled(true);
-                        UiKit.toast(this, e.getMessage());
+                        UiKit.toast(this, FirebaseRepo.errMsg(e));
+                    });
+        });
+        btnSignUp.setOnClickListener(v -> {
+            String em = etEmail.getText().toString().trim();
+            String pw = etPass.getText().toString();
+            if (em.isEmpty() || !em.contains("@") || pw.length() < 6) {
+                UiKit.toast(this, I18n.t("أدخل بريداً صحيحاً وكلمة مرور من 6 أحرف على الأقل", "Enter a valid email and 6+ char password"));
+                return;
+            }
+            btnSignUp.setEnabled(false);
+            FirebaseAuth.getInstance().createUserWithEmailAndPassword(em, pw)
+                    .addOnSuccessListener(res -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        if (dialog.isShowing()) dialog.dismiss();
+                        UiKit.toast(this, I18n.t("تم إنشاء الحساب وتسجيل الدخول بنجاح!", "Account created!"));
+                        loadConfigsAndAuth();
+                    })
+                    .addOnFailureListener(e -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        btnSignUp.setEnabled(true);
+                        UiKit.toast(this, FirebaseRepo.errMsg(e));
+                    });
+        });
+        btnForgot.setOnClickListener(v -> {
+            String em = etEmail.getText().toString().trim();
+            if (em.isEmpty() || !em.contains("@")) {
+                UiKit.toast(this, I18n.t("اكتب بريدك الإلكتروني أولاً لإرسال رابط الاستعادة", "Enter your email first"));
+                return;
+            }
+            btnForgot.setEnabled(false);
+            FirebaseAuth.getInstance().sendPasswordResetEmail(em)
+                    .addOnSuccessListener(x -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        btnForgot.setEnabled(true);
+                        UiKit.toast(this, I18n.t("تم إرسال رابط إعادة تعيين كلمة المرور إلى بريدك.", "Password reset email sent."));
+                    })
+                    .addOnFailureListener(e -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        btnForgot.setEnabled(true);
+                        UiKit.toast(this, FirebaseRepo.errMsg(e));
                     });
         });
         dialog.show();
@@ -433,12 +675,13 @@ public class MainActivity extends AppCompatActivity {
         FirebaseRepo.fetchNotifications(new FirebaseRepo.DataCallback<List<Models.AppNotification>>() {
             @Override
             public void onSuccess(List<Models.AppNotification> list) {
+                if (isFinishing() || isDestroyed()) return;
                 Set<String> readIds = LocalCache.getReadNotifs(MainActivity.this);
                 int unread = 0;
                 for (Models.AppNotification n : list) {
                     if (!readIds.contains(n.id)) unread++;
                 }
-                tvNotifBadge.setText(String.valueOf(unread));
+                tvNotifBadge.setText(unread > 99 ? "99+" : String.valueOf(unread));
                 tvNotifBadge.setVisibility(unread > 0 ? View.VISIBLE : View.GONE);
             }
             @Override public void onError(String error) {}
@@ -446,6 +689,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void openNotificationsDialog() {
+        if (isFinishing() || isDestroyed()) return;
         if (FirebaseRepo.currentUser() == null) {
             showAuthDialog();
             return;
@@ -467,6 +711,7 @@ public class MainActivity extends AppCompatActivity {
         FirebaseRepo.fetchNotifications(new FirebaseRepo.DataCallback<List<Models.AppNotification>>() {
             @Override
             public void onSuccess(List<Models.AppNotification> list) {
+                if (isFinishing() || isDestroyed() || !dlg.isShowing()) return;
                 box.removeView(loading);
                 if (list.isEmpty()) {
                     box.addView(UiKit.subtext(MainActivity.this, I18n.t("لا توجد إشعارات حالياً.", "No notifications.")));
@@ -485,6 +730,7 @@ public class MainActivity extends AppCompatActivity {
             }
             @Override
             public void onError(String error) {
+                if (isFinishing() || isDestroyed() || !dlg.isShowing()) return;
                 loading.setText(error);
             }
         });

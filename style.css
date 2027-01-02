@@ -98,7 +98,8 @@ body::before {
     html, body {
         scroll-behavior: auto;
     }
-    .drawer-live-badge {
+    .drawer-live-badge,
+    .drawer-badge.live-badge {
         animation: none !important;
     }
 }

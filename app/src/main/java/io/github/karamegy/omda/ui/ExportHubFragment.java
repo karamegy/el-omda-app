@@ -48,14 +48,24 @@ public class ExportHubFragment extends Fragment {
         root = v.findViewById(R.id.dynamicContentRoot);
         specs = FirebaseRepo.defaultExportSpecs();
         docs = FirebaseRepo.defaultExportDocs();
-        swipe.setOnRefreshListener(this::loadCloud);
+        swipe.setOnRefreshListener(() -> loadCloud(true));
         render();
-        loadCloud();
+        loadCloud(false);
     }
 
-    private void loadCloud() {
+    @Override
+    public void onDestroyView() {
+        root = null;
+        swipe = null;
+        super.onDestroyView();
+    }
+
+    private void loadCloud(boolean forceRerender) {
+        if (!isAdded() || swipe == null) return;
         swipe.setRefreshing(true);
         FirebaseRepo.db().collection("export_specs").limit(40).get().addOnSuccessListener(snap -> {
+            if (!isAdded()) return;
+            boolean changed = false;
             if (!snap.isEmpty()) {
                 List<Models.ExportSpec> loaded = new ArrayList<>();
                 for (DocumentSnapshot d : snap.getDocuments()) {
@@ -75,11 +85,14 @@ public class ExportHubFragment extends Fragment {
                     loaded.add(s);
                 }
                 specs = loaded;
+                changed = true;
             }
-            if (isAdded()) { swipe.setRefreshing(false); render(); }
-        }).addOnFailureListener(e -> { if (isAdded()) swipe.setRefreshing(false); });
+            if (swipe != null) swipe.setRefreshing(false);
+            if (changed || forceRerender) render();
+        }).addOnFailureListener(e -> { if (isAdded() && swipe != null) swipe.setRefreshing(false); });
 
         FirebaseRepo.db().collection("export_docs").limit(30).get().addOnSuccessListener(snap -> {
+            if (!isAdded()) return;
             if (!snap.isEmpty()) {
                 List<Models.ExportDoc> loaded = new ArrayList<>();
                 for (DocumentSnapshot d : snap.getDocuments()) {
@@ -93,12 +106,13 @@ public class ExportHubFragment extends Fragment {
                     loaded.add(x);
                 }
                 docs = loaded;
-                if (isAdded() && "docs".equals(activeTab)) render();
+                if ("docs".equals(activeTab)) render();
             }
         });
     }
 
     private void render() {
+        if (!isAdded() || root == null) return;
         root.removeAllViews();
         Models.ExportSettings cfg = FirebaseRepo.exportSettings;
         LinearLayout hero = UiKit.heroCard(requireContext());
@@ -114,7 +128,6 @@ public class ExportHubFragment extends Fragment {
         hero.addView(actions);
         root.addView(hero);
 
-        // 4 Sub-tabs
         LinearLayout tabRow = UiKit.row(requireContext());
         addTabBtn(tabRow, "calc", I18n.t("الحاويات", "Calc"));
         addTabBtn(tabRow, "specs", I18n.t("HS Codes", "Specs"));
@@ -143,6 +156,7 @@ public class ExportHubFragment extends Fragment {
         LinearLayout card = UiKit.card(requireContext());
         card.addView(UiKit.heading(requireContext(), I18n.t("حاسبة الحاويات والتكلفة التقديرية (USD / EGP)", "Container & Freight Cost Estimator")));
 
+        if (specs.isEmpty()) specs = FirebaseRepo.defaultExportSpecs();
         String[] names = new String[specs.size()];
         for (int i = 0; i < specs.size(); i++) {
             Models.ExportSpec s = specs.get(i);
@@ -172,15 +186,18 @@ public class ExportHubFragment extends Fragment {
 
         int[] packKgs = {50, 25, 1000, 425};
         btnRun.setOnClickListener(v -> {
-            Models.ExportSpec s = specs.get(spProd.getSelectedItemPosition());
-            double tons = Math.max(10, FirebaseRepo.num(etTons.getText().toString(), cfg.cap20ft));
+            if (!isAdded() || specs.isEmpty()) return;
+            int prodPos = Math.max(0, Math.min(specs.size() - 1, spProd.getSelectedItemPosition()));
+            int packPos = Math.max(0, Math.min(packKgs.length - 1, spPack.getSelectedItemPosition()));
+            Models.ExportSpec s = specs.get(prodPos);
+            double tons = Math.max(10, Math.min(100000, FirebaseRepo.num(etTons.getText().toString(), cfg.cap20ft)));
             double rate = Math.max(1, FirebaseRepo.num(etRate.getText().toString(), cfg.defaultUsdRate));
             int cType = spCont.getSelectedItemPosition();
-            int cap = cType == 0 ? cfg.cap20ft : (cType == 1 ? cfg.cap40hc : 0);
+            int cap = cType == 0 ? Math.max(1, cfg.cap20ft) : (cType == 1 ? Math.max(1, cfg.cap40hc) : 0);
             int containers = cap > 0 ? (int) Math.ceil(tons / cap) : 0;
-            int unitKg = packKgs[spPack.getSelectedItemPosition()];
-            int totalUnits = (int) Math.ceil((tons * 1000.0) / unitKg);
-            String inco = spInco.getSelectedItem().toString();
+            int unitKg = packKgs[packPos];
+            long totalUnits = (long) Math.ceil((tons * 1000.0) / unitKg);
+            String inco = String.valueOf(spInco.getSelectedItem());
             double priceTon = s.baseFobUsd + ("CIF".equals(inco) ? 55 : ("EXW".equals(inco) ? -22 : 0));
             double totalUsd = tons * priceTon;
             double totalEgp = totalUsd * rate;
@@ -224,7 +241,7 @@ public class ExportHubFragment extends Fragment {
     private void renderTrackTab() {
         LinearLayout card = UiKit.card(requireContext());
         card.addView(UiKit.heading(requireContext(), I18n.t("تتبع شحنة التصدير أو رقم الحاوية / B/L", "Track Export Shipment / Container")));
-        EditText etQuery = UiKit.textInput(requireContext(), I18n.t("رقم الطلب أو رقم الحاوية أو الهاتف", "RFQ ID, Container #, or Phone"));
+        EditText etQuery = UiKit.textInput(requireContext(), I18n.t("رقم الطلب أو رقم الحاوية أو الهاتف (3 أحرف على الأقل)", "RFQ ID, Container #, or Phone (min 3 chars)"));
         Button btnSearch = UiKit.goldButton(requireContext(), I18n.t("تتبع الشحنة الآن", "Track Now"));
         LinearLayout resBox = new LinearLayout(requireContext());
         resBox.setOrientation(LinearLayout.VERTICAL);
@@ -235,46 +252,57 @@ public class ExportHubFragment extends Fragment {
 
         btnSearch.setOnClickListener(v -> {
             String raw = etQuery.getText().toString().trim().replace("#", "").toLowerCase(Locale.ROOT);
-            if (raw.isEmpty()) return;
+            if (raw.length() < 3) {
+                UiKit.toast(getContext(), I18n.t("أدخل 3 أحرف أو أرقام على الأقل للبحث", "Enter at least 3 characters"));
+                return;
+            }
             resBox.removeAllViews();
-            resBox.addView(UiKit.subtext(requireContext(), I18n.t("جاري البحث...", "Searching...")));
             if (!FirebaseRepo.isStaff() && FirebaseRepo.currentUser() == null) {
-                resBox.removeAllViews();
                 resBox.addView(UiKit.subtext(requireContext(), I18n.t("يرجى تسجيل الدخول أولاً لتتبع طلبات التصدير الخاصة بك.", "Please sign in first to track your export orders.")));
                 return;
             }
+            resBox.addView(UiKit.subtext(requireContext(), I18n.t("جاري البحث...", "Searching...")));
             String scopeEmail = FirebaseRepo.isStaff() ? null : FirebaseRepo.currentEmail();
             FirebaseRepo.fetchRfqOrders(scopeEmail, new FirebaseRepo.DataCallback<List<Models.RfqOrder>>() {
                 @Override
                 public void onSuccess(List<Models.RfqOrder> list) {
                     if (!isAdded()) return;
                     resBox.removeAllViews();
-                    Models.RfqOrder match = null;
+                    List<Models.RfqOrder> matches = new ArrayList<>();
+                    String cleanQ = raw.replace(" ", "");
                     for (Models.RfqOrder r : list) {
                         if (r.id.toLowerCase(Locale.ROOT).startsWith(raw)
-                                || r.containerNo.toLowerCase(Locale.ROOT).contains(raw)
-                                || r.phone.replace(" ", "").contains(raw.replace(" ", ""))) {
-                            match = r;
-                            break;
+                                || (!r.containerNo.isEmpty() && r.containerNo.toLowerCase(Locale.ROOT).contains(raw))
+                                || (!r.phone.isEmpty() && r.phone.replace(" ", "").contains(cleanQ))) {
+                            matches.add(r);
+                            if (matches.size() >= 10) break;
                         }
                     }
-                    if (match == null) {
+                    if (matches.isEmpty()) {
                         resBox.addView(UiKit.subtext(requireContext(), I18n.t("لم يتم العثور على شحنة مطابقة.", "No matching export shipment found.")));
                         return;
                     }
-                    resBox.addView(UiKit.heading(requireContext(), match.companyName + " (#" + match.id.substring(0, Math.min(6, match.id.length())) + ")"));
-                    resBox.addView(UiKit.subtext(requireContext(), match.productTitle + " • " + match.quantity + " • " + match.destination
-                            + (match.containerNo.isEmpty() ? "" : "\nContainer/B/L: " + match.containerNo)));
-                    for (int i = 0; i < STAGE_NAMES.length; i++) {
-                        int step = i + 1;
-                        int bg = step < match.exportStageStep ? 0xFF173627 : (step == match.exportStageStep ? 0xFFD4AF37 : 0xFF1E293B);
-                        int fg = step == match.exportStageStep ? 0xFF000000 : 0xFFFFFFFF;
-                        LinearLayout row = UiKit.row(requireContext());
-                        row.addView(UiKit.badge(requireContext(), (step <= match.exportStageStep ? "✓ " : "○ ") + STAGE_NAMES[i], bg, fg));
-                        resBox.addView(row);
+                    for (Models.RfqOrder match : matches) {
+                        LinearLayout itemCard = UiKit.card(requireContext());
+                        itemCard.addView(UiKit.heading(requireContext(), match.companyName + " (#" + match.id.substring(0, Math.min(6, match.id.length())) + ")"));
+                        itemCard.addView(UiKit.subtext(requireContext(), match.productTitle + " • " + match.quantity + " • " + match.destination
+                                + (match.containerNo.isEmpty() ? "" : "\nContainer/B/L: " + match.containerNo)));
+                        for (int i = 0; i < STAGE_NAMES.length; i++) {
+                            int step = i + 1;
+                            int bg = step < match.exportStageStep ? 0xFF173627 : (step == match.exportStageStep ? 0xFFD4AF37 : 0xFF1E293B);
+                            int fg = step == match.exportStageStep ? 0xFF000000 : 0xFFFFFFFF;
+                            LinearLayout row = UiKit.row(requireContext());
+                            row.addView(UiKit.badge(requireContext(), (step <= match.exportStageStep ? "✓ " : "○ ") + STAGE_NAMES[i], bg, fg));
+                            itemCard.addView(row);
+                        }
+                        resBox.addView(itemCard);
                     }
                 }
-                @Override public void onError(String error) { resBox.removeAllViews(); resBox.addView(UiKit.subtext(requireContext(), error)); }
+                @Override public void onError(String error) {
+                    if (!isAdded()) return;
+                    resBox.removeAllViews();
+                    resBox.addView(UiKit.subtext(requireContext(), error));
+                }
             });
         });
     }

@@ -14,8 +14,10 @@ import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebase
 import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
 import {
     getFirestore, collection, addDoc, getDocs, doc, getDoc, setDoc,
-    updateDoc, deleteDoc, query, where, limit, onSnapshot
+    updateDoc, deleteDoc, query, where, orderBy, limit, onSnapshot,
+    runTransaction, writeBatch
 } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+import { allProductsCache } from "./app.js";
 
 // مشاركة نفس إعدادات Firebase و Cloudinary من app.js
 const firebaseConfig = {
@@ -41,6 +43,7 @@ let payUser = null;
 let payUserRole = 'customer';
 let transfersCache = [];
 let pendingTransfersCount = 0;
+let unsubscribeTransfers = null;
 
 let paymentAccountsConfig = {
     beneficiaryName: "مؤسسة الإخلاص للأعلاف الطبيعية والحبوب",
@@ -64,6 +67,14 @@ function esc(str) {
 function safeImgUrl(url) {
     if (!url || typeof url !== 'string') return '';
     const trimmed = url.trim();
+    if (/^https?:\/\//i.test(trimmed)) return trimmed;
+    if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) return trimmed;
+    return '';
+}
+
+function safeHttpUrl(url) {
+    if (!url || typeof url !== 'string') return '';
+    const trimmed = url.trim();
     return /^https?:\/\//i.test(trimmed) ? trimmed : '';
 }
 
@@ -73,6 +84,16 @@ function isEn() {
 
 function tr(ar, en) {
     return isEn() ? en : ar;
+}
+
+function isSuperAdminEmail(email) {
+    if (!email || typeof email !== 'string') return false;
+    const e = email.trim().toLowerCase();
+    return e === "haretg@gmail.com" || e === "karamegy@gmail.com";
+}
+
+function isManagerOrAccountant(role) {
+    return ["admin", "assistant_manager", "accountant"].includes(role);
 }
 
 function isStaff(role) {
@@ -382,9 +403,6 @@ async function loadPaymentAccountsConfig() {
         const snap = await getDoc(doc(db, "app_settings", "payments_config"));
         if (snap.exists()) {
             const data = snap.data();
-            if (!data.instapayIpa || data.instapayIpa === "alekhlas.feed@instapay") {
-                data.instapayIpa = "karamhamdy12@instapay";
-            }
             paymentAccountsConfig = { ...paymentAccountsConfig, ...data };
         }
     } catch (_) {}
@@ -402,8 +420,9 @@ function buildTransferDetailsMarkup(methodType, amountText, prefixId) {
         ? tr('عنوان الدفع اللحظي (IPA):', 'Instant Payment Address (IPA):')
         : esc(paymentAccountsConfig.walletProviders);
 
-    const openLinkBtn = (isInsta && paymentAccountsConfig.instapayLink)
-        ? `<a href="${esc(paymentAccountsConfig.instapayLink)}" target="_blank" rel="noopener noreferrer" style="display:inline-flex; align-items:center; gap:5px; background:#6d28d9; color:#fff; padding:6px 12px; border-radius:7px; text-decoration:none; font-size:0.8rem; font-weight:800;">
+    const safeLink = isInsta ? safeHttpUrl(paymentAccountsConfig.instapayLink) : '';
+    const openLinkBtn = safeLink
+        ? `<a href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer" style="display:inline-flex; align-items:center; gap:5px; background:#6d28d9; color:#fff; padding:6px 12px; border-radius:7px; text-decoration:none; font-size:0.8rem; font-weight:800;">
              <i class="fa-solid fa-arrow-up-right-from-square"></i> ${tr('فتح رابط إنستا باي', 'Open InstaPay Link')}
            </a>`
         : '';
@@ -616,16 +635,50 @@ function initCartTransferPaymentUI() {
 
             await setDoc(doc(db, "users", payUser.email), { phone: phoneVal }, { merge: true });
 
-            const sanitizedItems = currentCart.map(item => ({
-                id: item.id || '',
-                name: item.name || '',
-                price: Number(item.price || 0)
-            })).filter(i => i.price > 0);
+            // Re-verify catalog prices and group items by product
+            const grouped = new Map();
+            currentCart.forEach(item => {
+                const catalogProd = item.id ? allProductsCache.find(p => p.id === item.id) : null;
+                const unitPrice = catalogProd ? Number(catalogProd.price || 0) : Number(item.price || 0);
+                if (!(unitPrice > 0)) return;
+                const key = item.id || item.name || '';
+                const unitQty = Math.max(1, Number(item.qty) || 1);
+                if (!grouped.has(key)) {
+                    grouped.set(key, {
+                        id: item.id || '',
+                        name: catalogProd ? (catalogProd.name || item.name || '') : (item.name || ''),
+                        price: unitPrice,
+                        wholesalePrice: catalogProd ? Number(catalogProd.wholesalePrice || 0) : Number(item.wholesalePrice || 0),
+                        wholesaleMinQty: catalogProd ? Number(catalogProd.wholesaleMinQty || 20) : Number(item.wholesaleMinQty || 20),
+                        qty: 0
+                    });
+                }
+                grouped.get(key).qty += unitQty;
+            });
 
-            const rawSubtotal = sanitizedItems.reduce((s, i) => s + i.price, 0);
-            const displayedNet = Number((document.getElementById('cartTotalPrice')?.textContent || '0').replace(/[^\d.]/g, ''));
-            const finalTotal = (displayedNet > 0 && displayedNet <= rawSubtotal) ? displayedNet : rawSubtotal;
-            const totalDiscount = Math.max(0, rawSubtotal - finalTotal);
+            const sanitizedItems = [];
+            let rawSubtotal = 0;
+            let wholesaleDiscount = 0;
+            grouped.forEach(g => {
+                rawSubtotal += g.price * g.qty;
+                if (g.wholesalePrice > 0 && g.wholesalePrice < g.price && g.qty >= Math.max(1, g.wholesaleMinQty)) {
+                    wholesaleDiscount += (g.price - g.wholesalePrice) * g.qty;
+                }
+                sanitizedItems.push({ id: g.id, name: g.name, price: g.price, qty: g.qty });
+            });
+
+            if (sanitizedItems.length === 0 || !(rawSubtotal > 0)) {
+                throw new Error(tr('تعذر التحقق من أصناف السلة، يرجى إعادة المحاولة.', 'Unable to verify cart items.'));
+            }
+
+            const afterWholesale = Math.max(0, rawSubtotal - wholesaleDiscount);
+            const couponInfo = typeof window.__omdaGetVerifiedCouponDiscount === 'function'
+                ? window.__omdaGetVerifiedCouponDiscount(afterWholesale)
+                : { code: '', discount: 0 };
+            const couponDiscount = Math.min(afterWholesale, Math.max(0, Number(couponInfo.discount || 0)));
+            const couponCode = couponDiscount > 0 ? String(couponInfo.code || '') : '';
+            const totalDiscount = wholesaleDiscount + couponDiscount;
+            const finalTotal = Math.max(0, Math.round((rawSubtotal - totalDiscount) * 100) / 100);
 
             const lat = parseFloat(localStorage.getItem('omda_user_lat')) || 30.0444;
             const lng = parseFloat(localStorage.getItem('omda_user_lng')) || 31.2357;
@@ -634,11 +687,19 @@ function initCartTransferPaymentUI() {
             const nowIso = new Date().toISOString();
             const todayAr = new Date().toLocaleDateString('ar-EG');
 
-            const orderRef = await addDoc(collection(db, "orders"), {
+            // Atomic WriteBatch for order + payment_transfer
+            const batch = writeBatch(db);
+            const orderRef = doc(collection(db, "orders"));
+            const transferRef = doc(collection(db, "payment_transfers"));
+
+            batch.set(orderRef, {
                 userEmail: payUser.email,
                 phone: phoneVal,
                 items: sanitizedItems,
                 subtotal: rawSubtotal,
+                wholesaleDiscount,
+                couponCode,
+                couponDiscount,
                 discount: totalDiscount,
                 total: finalTotal,
                 status: 'بانتظار مراجعة التحويل',
@@ -655,7 +716,7 @@ function initCartTransferPaymentUI() {
                 createdAt: nowIso
             });
 
-            await addDoc(collection(db, "payment_transfers"), {
+            batch.set(transferRef, {
                 purpose: 'order',
                 orderId: orderRef.id,
                 clientEmail: payUser.email,
@@ -670,12 +731,24 @@ function initCartTransferPaymentUI() {
                 createdAt: nowIso
             });
 
+            await batch.commit();
+
             const uniqueKeys = [...new Set(currentCart.map(i => i.id || i.name))];
             if (typeof window.removeGroupFromCart === 'function') {
                 uniqueKeys.forEach(k => window.removeGroupFromCart(k));
             } else {
                 localStorage.removeItem('omda_cart');
             }
+            if (typeof window.__omdaClearCoupon === 'function') {
+                window.__omdaClearCoupon();
+            }
+            const refInputEl = document.getElementById('cartPay_refInput');
+            if (refInputEl) refInputEl.value = '';
+            if (fileInput) fileInput.value = '';
+            const previewEl = document.getElementById('cartPay_previewImg');
+            if (previewEl) { previewEl.src = ''; previewEl.style.display = 'none'; }
+            const lblEl = document.getElementById('cartPay_fileLabel');
+            if (lblEl) lblEl.textContent = tr('اضغط لاختيار صورة إيصال التحويل من الهاتف', 'Tap to upload transfer receipt image');
 
             const cartModal = document.getElementById('cartModal');
             if (cartModal) cartModal.style.display = 'none';
@@ -861,9 +934,21 @@ function updatePendingTransfersBadge(count) {
     }
 }
 
+function stopTransfersRealtime() {
+    if (typeof unsubscribeTransfers === 'function') {
+        try { unsubscribeTransfers(); } catch (_) {}
+        unsubscribeTransfers = null;
+    }
+    transfersCache = [];
+    pendingTransfersCount = 0;
+    updatePendingTransfersBadge(0);
+}
+
 function listenTransfersRealtime() {
-    const qTransfers = query(collection(db, "payment_transfers"), limit(150));
-    onSnapshot(qTransfers, (snapshot) => {
+    stopTransfersRealtime();
+    if (!payUser || !isStaff(payUserRole)) return;
+
+    const handleSnap = (snapshot) => {
         const items = [];
         let pending = 0;
         snapshot.forEach(d => {
@@ -871,7 +956,7 @@ function listenTransfersRealtime() {
             items.push(data);
             if (data.status === 'pending') pending++;
         });
-        items.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+        items.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
         transfersCache = items;
         pendingTransfersCount = pending;
 
@@ -879,8 +964,16 @@ function listenTransfersRealtime() {
             updatePendingTransfersBadge(pending);
             renderAdminTransfersQueue();
         }
-    }, (err) => {
-        console.warn('تنبيه استماع التحويلات:', err.message);
+    };
+
+    const qOrdered = query(collection(db, "payment_transfers"), orderBy("createdAt", "desc"), limit(200));
+    unsubscribeTransfers = onSnapshot(qOrdered, handleSnap, (err) => {
+        console.warn('تنبيه استماع التحويلات (fallback):', err.message);
+        if (!payUser || !isStaff(payUserRole)) return;
+        const qFallback = query(collection(db, "payment_transfers"), limit(200));
+        unsubscribeTransfers = onSnapshot(qFallback, handleSnap, (e2) => {
+            console.warn('تنبيه استماع التحويلات:', e2.message);
+        });
     });
 }
 
@@ -912,10 +1005,10 @@ function initAdminPaymentManagementUI() {
             <div id="omdaAdminTransfersList" class="data-list"></div>
         </div>
 
-        <details class="pay-admin-panel-card" style="border-top-color:#173627;">
+        <details id="omdaPaymentAccountsDetails" class="pay-admin-panel-card" style="border-top-color:#173627; display:none;">
             <summary style="cursor:pointer; font-weight:800; color:#173627; font-size:0.98rem;">
                 <i class="fa-solid fa-sliders" style="color:#d4af37;"></i>
-                إعدادات حسابات استقبال التحويلات (InstaPay & المحافظ الإلكترونية)
+                إعدادات حسابات استقبال التحويلات (InstaPay & المحافظ الإلكترونية — للمدير العام فقط)
             </summary>
             <form id="omdaPaymentAccountsForm" style="margin-top:12px;">
                 <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px;">
@@ -955,17 +1048,37 @@ function initAdminPaymentManagementUI() {
 
     document.getElementById('omdaTransferStatusFilter')?.addEventListener('change', renderAdminTransfersQueue);
 
+    // Delegated click handler for receipt preview buttons (eliminates inline JS XSS)
+    document.getElementById('omdaAdminTransfersList')?.addEventListener('click', (e) => {
+        const receiptBtn = e.target.closest('[data-receipt-transfer-id]');
+        if (!receiptBtn) return;
+        const tid = receiptBtn.dataset.receiptTransferId;
+        const found = transfersCache.find(t => t.id === tid);
+        if (found?.receiptUrl) {
+            window.openReceiptLightbox(found.receiptUrl);
+        }
+    });
+
     document.getElementById('omdaPaymentAccountsForm')?.addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (payUserRole !== 'admin') {
+            alert('تعديل حسابات استقبال التحويلات متاح للمدير العام فقط.');
+            return;
+        }
         const btn = document.getElementById('savePaymentAccountsCfgBtn');
         if (btn?.disabled) return;
+        const rawLink = document.getElementById('cfgInstapayLink').value.trim();
+        if (rawLink && !safeHttpUrl(rawLink)) {
+            alert('رابط إنستا باي يجب أن يبدأ بـ https:// أو http://');
+            return;
+        }
         btn.disabled = true;
 
         try {
             const updated = {
                 beneficiaryName: document.getElementById('cfgBeneficiaryName').value.trim(),
                 instapayIpa: document.getElementById('cfgInstapayIpa').value.trim(),
-                instapayLink: document.getElementById('cfgInstapayLink').value.trim(),
+                instapayLink: rawLink,
                 walletNumbers: document.getElementById('cfgWalletNumbers').value.trim(),
                 walletProviders: document.getElementById('cfgWalletProviders').value.trim(),
                 transferNotes: document.getElementById('cfgTransferNotes').value.trim(),
@@ -990,6 +1103,11 @@ function renderAdminTransfersQueue() {
     const list = document.getElementById('omdaAdminTransfersList');
     if (!list) return;
 
+    const cfgDetails = document.getElementById('omdaPaymentAccountsDetails');
+    if (cfgDetails) {
+        cfgDetails.style.display = payUserRole === 'admin' ? 'block' : 'none';
+    }
+
     const bulkDeleteBtn = document.getElementById('omdaBulkDeleteProcessedBtn');
     const processedCount = transfersCache.filter(t => t.status === 'approved' || t.status === 'rejected').length;
     if (bulkDeleteBtn) {
@@ -1005,6 +1123,9 @@ function renderAdminTransfersQueue() {
         list.innerHTML = `<p style="color:#6b7280; font-size:0.86rem; text-align:center; padding:12px;">لا توجد تحويلات في هذه القائمة حالياً.</p>`;
         return;
     }
+
+    const canApprove = isManagerOrAccountant(payUserRole);
+    const canDelete = payUserRole === 'admin';
 
     list.innerHTML = filtered.map(item => {
         const safeId = esc(item.id);
@@ -1022,31 +1143,31 @@ function renderAdminTransfersQueue() {
         const imgUrl = safeImgUrl(item.receiptUrl);
         const receiptHtml = imgUrl
             ? `<div style="margin-top:8px;">
-                 <a href="javascript:void(0)" onclick="window.openReceiptLightbox('${esc(imgUrl)}')" style="display:inline-flex; align-items:center; gap:6px; background:#f1f5f9; border:1px solid #cbd5e1; padding:5px 10px; border-radius:7px; color:#173627; text-decoration:none; font-size:0.8rem; font-weight:800;">
+                 <button type="button" data-receipt-transfer-id="${safeId}" style="display:inline-flex; align-items:center; gap:6px; background:#f1f5f9; border:1px solid #cbd5e1; padding:5px 10px; border-radius:7px; color:#173627; cursor:pointer; font-size:0.8rem; font-weight:800;">
                     <i class="fa-solid fa-image"></i> عرض صورة إيصال التحويل
-                 </a>
+                 </button>
                </div>`
             : '';
 
-        const deleteBtnHtml = `
-            <button type="button" onclick="window.deletePaymentTransfer('${safeId}')" class="pay-delete-btn">
-                <i class="fa-solid fa-trash-can"></i> حذف التحويل
-            </button>
-        `;
+        const deleteBtnHtml = canDelete
+            ? `<button type="button" onclick="window.deletePaymentTransfer('${safeId}')" class="pay-delete-btn">
+                 <i class="fa-solid fa-trash-can"></i> حذف من الأرشيف
+               </button>`
+            : '';
 
-        const actionsHtml = st === 'pending'
+        const actionsHtml = (st === 'pending' && canApprove)
             ? `<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
-                 <button type="button" onclick="window.approvePaymentTransfer('${safeId}')" style="background:#15803d; color:#fff; border:none; padding:7px 14px; border-radius:7px; font-weight:800; cursor:pointer; font-size:0.82rem;">
+                 <button type="button" onclick="window.approvePaymentTransfer('${safeId}', this)" style="background:#15803d; color:#fff; border:none; padding:7px 14px; border-radius:7px; font-weight:800; cursor:pointer; font-size:0.82rem;">
                     <i class="fa-solid fa-check-double"></i> تأكيد استلام المبلغ
                  </button>
-                 <button type="button" onclick="window.rejectPaymentTransfer('${safeId}')" style="background:#dc2626; color:#fff; border:none; padding:7px 12px; border-radius:7px; font-weight:700; cursor:pointer; font-size:0.82rem;">
+                 <button type="button" onclick="window.rejectPaymentTransfer('${safeId}', this)" style="background:#dc2626; color:#fff; border:none; padding:7px 12px; border-radius:7px; font-weight:700; cursor:pointer; font-size:0.82rem;">
                     <i class="fa-solid fa-xmark"></i> رفض
                  </button>
                  ${deleteBtnHtml}
                </div>`
-            : `<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; justify-content:flex-end;">
-                 ${deleteBtnHtml}
-               </div>`;
+            : (deleteBtnHtml
+                ? `<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; justify-content:flex-end;">${deleteBtnHtml}</div>`
+                : '');
 
         return `
             <div class="data-item" style="border-right:4px solid ${st === 'approved' ? '#16a34a' : (st === 'rejected' ? '#dc2626' : '#7c3aed')};">
@@ -1076,145 +1197,210 @@ function renderAdminTransfersQueue() {
 }
 
 window.openReceiptLightbox = function(url) {
+    const cleanUrl = safeImgUrl(url);
+    if (!cleanUrl) {
+        alert('رابط صورة الإيصال غير صالح.');
+        return;
+    }
     document.getElementById('omdaReceiptLightbox')?.remove();
     const box = document.createElement('div');
     box.id = 'omdaReceiptLightbox';
     box.className = 'pay-lightbox-backdrop';
-    box.innerHTML = `
-        <div style="position:relative; max-width:94vw; max-height:90vh; text-align:center;">
-            <button type="button" onclick="document.getElementById('omdaReceiptLightbox').remove()" style="position:absolute; top:-14px; right:-14px; background:#dc2626; color:#fff; border:none; width:34px; height:34px; border-radius:50%; font-size:1.1rem; cursor:pointer; font-weight:bold;">&times;</button>
-            <img src="${esc(url)}" style="max-width:100%; max-height:85vh; border-radius:12px; border:3px solid #d4af37; background:#fff;">
-        </div>
-    `;
+
+    const inner = document.createElement('div');
+    inner.style.cssText = 'position:relative; max-width:94vw; max-height:90vh; text-align:center;';
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.textContent = '×';
+    closeBtn.style.cssText = 'position:absolute; top:-14px; right:-14px; background:#dc2626; color:#fff; border:none; width:34px; height:34px; border-radius:50%; font-size:1.1rem; cursor:pointer; font-weight:bold;';
+    closeBtn.addEventListener('click', () => box.remove());
+
+    const img = document.createElement('img');
+    img.src = cleanUrl;
+    img.alt = 'Receipt';
+    img.style.cssText = 'max-width:100%; max-height:85vh; border-radius:12px; border:3px solid #d4af37; background:#fff;';
+
+    inner.appendChild(closeBtn);
+    inner.appendChild(img);
+    box.appendChild(inner);
     box.addEventListener('click', (e) => {
         if (e.target === box) box.remove();
     });
     document.body.appendChild(box);
 };
 
-window.approvePaymentTransfer = async function(transferId) {
+window.approvePaymentTransfer = async function(transferId, btnEl = null) {
+    if (!isManagerOrAccountant(payUserRole)) {
+        alert('صلاحية اعتماد التحويلات مقصورة على الإدارة والمحاسبين.');
+        return;
+    }
     const item = transfersCache.find(t => t.id === transferId);
     if (!item) return;
 
     if (!confirm(`هل تؤكد استلام مبلغ (${Number(item.amount).toLocaleString()} ج.م) من ${item.clientEmail}؟`)) return;
+    if (btnEl) btnEl.disabled = true;
 
     try {
-        let creditPaymentId = '';
+        const nowIso = new Date().toISOString();
+        const reviewer = payUser?.email || 'admin';
+        const transferRef = doc(db, "payment_transfers", transferId);
 
-        if (item.purpose === 'order' && item.orderId) {
-            await updateDoc(doc(db, "orders", item.orderId), {
-                status: 'مدفوع (تم تأكيد التحويل) - قيد الشحن',
-                paymentStatus: 'verified'
-            });
-        } else if (item.purpose === 'credit_repayment') {
-            const creditPayRef = await addDoc(collection(db, "credit_payments"), {
-                clientEmail: item.clientEmail,
-                amount: Number(item.amount || 0),
-                note: `${item.methodLabel || 'تحويل إلكتروني'} معتمد${item.transferRef ? ` - مرجع: ${item.transferRef}` : ''}`,
-                recordedBy: payUser?.email || 'admin',
-                date: new Date().toLocaleDateString('ar-EG'),
-                createdAt: new Date().toISOString()
-            });
-            creditPaymentId = creditPayRef.id;
-        }
+        await runTransaction(db, async (tx) => {
+            const latestSnap = await tx.get(transferRef);
+            if (!latestSnap.exists()) throw new Error('سجل التحويل غير موجود');
+            const latest = latestSnap.data();
+            if ((latest.status || 'pending') !== 'pending') {
+                throw new Error(`تمت معالجة هذا التحويل مسبقاً (${latest.status})`);
+            }
 
-        await updateDoc(doc(db, "payment_transfers", transferId), {
-            status: 'approved',
-            ...(creditPaymentId ? { creditPaymentId } : {}),
-            verifiedBy: payUser?.email || 'admin',
-            verifiedAt: new Date().toISOString()
+            if (latest.purpose === 'order' && latest.orderId) {
+                const orderRef = doc(db, "orders", latest.orderId);
+                const orderSnap = await tx.get(orderRef);
+                if (!orderSnap.exists()) throw new Error('الطلب المرتبط غير موجود');
+                const orderData = orderSnap.data();
+                if (orderData.paymentStatus === 'verified') {
+                    throw new Error('هذا الطلب معتمد ومدفوع بالفعل');
+                }
+                const orderUpdate = {
+                    paymentStatus: 'verified',
+                    paidAt: nowIso,
+                    verifiedBy: reviewer
+                };
+                if (!String(orderData.status || '').includes('تم التسليم')) {
+                    orderUpdate.status = 'مدفوع (تم تأكيد التحويل) - قيد الشحن';
+                }
+                tx.update(orderRef, orderUpdate);
+                tx.update(transferRef, {
+                    status: 'approved',
+                    verifiedBy: reviewer,
+                    verifiedAt: nowIso,
+                    reviewedBy: reviewer,
+                    reviewedAt: nowIso
+                });
+            } else if (latest.purpose === 'credit_repayment') {
+                const storedId = String(latest.creditPaymentId || '');
+                const creditPaymentId = (!storedId || storedId.includes('/')) ? `transfer_${transferId}` : storedId;
+                const creditRef = doc(db, "credit_payments", creditPaymentId);
+                const existingPay = await tx.get(creditRef);
+                if (!existingPay.exists()) {
+                    tx.set(creditRef, {
+                        creditPaymentId,
+                        clientEmail: latest.clientEmail || '',
+                        amount: Number(latest.amount || 0),
+                        note: `${latest.methodLabel || 'تحويل إلكتروني'} معتمد${latest.transferRef ? ` - مرجع: ${latest.transferRef}` : ''}`,
+                        recordedBy: reviewer,
+                        date: new Date().toLocaleDateString('ar-EG'),
+                        createdAt: nowIso
+                    });
+                }
+                tx.update(transferRef, {
+                    status: 'approved',
+                    creditPaymentId,
+                    verifiedBy: reviewer,
+                    verifiedAt: nowIso,
+                    reviewedBy: reviewer,
+                    reviewedAt: nowIso
+                });
+            } else {
+                throw new Error('نوع التحويل غير معروف');
+            }
         });
 
         alert('تم اعتماد التحويل وترحيله محاسبياً بنجاح!');
     } catch (err) {
         alert('خطأ أثناء اعتماد التحويل: ' + err.message);
+        if (btnEl) btnEl.disabled = false;
     }
 };
 
-window.rejectPaymentTransfer = async function(transferId) {
+window.rejectPaymentTransfer = async function(transferId, btnEl = null) {
+    if (!isManagerOrAccountant(payUserRole)) {
+        alert('صلاحية رفض التحويلات مقصورة على الإدارة والمحاسبين.');
+        return;
+    }
     const item = transfersCache.find(t => t.id === transferId);
     if (!item) return;
 
-    const reason = prompt('سبب رفض التحويل (اختياري):', 'لم يتم العثور على العملية في كشف الحساب');
+    const reason = prompt('سبب رفض التحويل:', 'لم يتم العثور على العملية في كشف الحساب');
     if (reason === null) return;
+    const cleanReason = reason.trim() || 'لم يتم العثور على العملية في كشف الحساب';
+    if (btnEl) btnEl.disabled = true;
 
     try {
-        await updateDoc(doc(db, "payment_transfers", transferId), {
-            status: 'rejected',
-            rejectReason: reason.trim(),
-            verifiedBy: payUser?.email || 'admin',
-            verifiedAt: new Date().toISOString()
-        });
+        const nowIso = new Date().toISOString();
+        const reviewer = payUser?.email || 'admin';
+        const transferRef = doc(db, "payment_transfers", transferId);
 
-        if (item.purpose === 'order' && item.orderId) {
-            try {
-                await updateDoc(doc(db, "orders", item.orderId), {
-                    status: 'مرفوض - يرجى مراجعة بيانات التحويل',
-                    paymentStatus: 'rejected'
-                });
-            } catch (_) {}
-        }
+        await runTransaction(db, async (tx) => {
+            const latestSnap = await tx.get(transferRef);
+            if (!latestSnap.exists()) throw new Error('سجل التحويل غير موجود');
+            const latest = latestSnap.data();
+            if (latest.status === 'approved') {
+                throw new Error('لا يمكن رفض تحويل تم اعتماده مسبقاً');
+            }
+            if (latest.purpose === 'order' && latest.orderId) {
+                const orderRef = doc(db, "orders", latest.orderId);
+                const orderSnap = await tx.get(orderRef);
+                if (orderSnap.exists()) {
+                    if (orderSnap.data().paymentStatus === 'verified') {
+                        throw new Error('لا يمكن رفض طلب مدفوع ومعتمد بالفعل');
+                    }
+                    tx.update(orderRef, {
+                        status: 'تم رفض إثبات الدفع - يرجى المراجعة',
+                        paymentStatus: 'rejected',
+                        rejectionReason: cleanReason,
+                        rejectReason: cleanReason
+                    });
+                }
+            }
+            tx.update(transferRef, {
+                status: 'rejected',
+                rejectionReason: cleanReason,
+                rejectReason: cleanReason,
+                verifiedBy: reviewer,
+                verifiedAt: nowIso,
+                reviewedBy: reviewer,
+                reviewedAt: nowIso
+            });
+        });
 
         alert('تم رفض التحويل وتحديث الحالة.');
     } catch (err) {
         alert('خطأ: ' + err.message);
+        if (btnEl) btnEl.disabled = false;
     }
 };
 
-async function cleanupLinkedCreditPayment(item) {
-    if (!item || item.status !== 'approved' || item.purpose !== 'credit_repayment') return;
-    try {
-        if (item.creditPaymentId) {
-            await deleteDoc(doc(db, "credit_payments", item.creditPaymentId));
-            return;
-        }
-        // بحث احتياطي للتحويلات المعتمدة قبل التحديث
-        const qPay = query(
-            collection(db, "credit_payments"),
-            where("clientEmail", "==", item.clientEmail)
-        );
-        const snap = await getDocs(qPay);
-        const targetAmt = Number(item.amount || 0);
-        const refTag = item.transferRef ? `مرجع: ${item.transferRef}` : '';
-        for (const d of snap.docs) {
-            const pData = d.data();
-            const sameAmount = Number(pData.amount || 0) === targetAmt;
-            const matchesRef = refTag ? String(pData.note || '').includes(refTag) : String(pData.note || '').includes('تحويل');
-            if (sameAmount && matchesRef) {
-                await deleteDoc(doc(db, "credit_payments", d.id));
-                break;
-            }
-        }
-    } catch (_) {}
-}
-
 window.deletePaymentTransfer = async function(transferId) {
-    if (!isStaff(payUserRole)) return;
+    if (payUserRole !== 'admin') {
+        alert('حذف سجلات التحويلات متاح للمدير العام فقط.');
+        return;
+    }
     const item = transfersCache.find(t => t.id === transferId);
     if (!item) return;
 
-    const extraNote = (item.status === 'approved' && item.purpose === 'credit_repayment')
-        ? '\nملاحظة: سيتم أيضاً حذف دفعة سداد الآجل المرتبطة به من سجل المدفوعات.'
-        : '';
-
     const confirmed = confirm(
-        `هل أنت متأكد من حذف هذا التحويل نهائياً؟\n` +
+        `هل أنت متأكد من حذف سجل هذا التحويل من الأرشيف؟\n` +
         `العميل: ${item.clientEmail}\n` +
-        `المبلغ: ${Number(item.amount || 0).toLocaleString()} ج.م${extraNote}`
+        `المبلغ: ${Number(item.amount || 0).toLocaleString()} ج.م\n` +
+        `(ملاحظة: دفعات سداد الآجل المعتمدة في كشف الحساب لن تُحذف لحماية أرصدة العملاء).`
     );
     if (!confirmed) return;
 
     try {
-        await cleanupLinkedCreditPayment(item);
         await deleteDoc(doc(db, "payment_transfers", transferId));
-        alert('تم حذف سجل التحويل بنجاح!');
+        alert('تم حذف سجل التحويل من الأرشيف بنجاح!');
     } catch (err) {
         alert('خطأ أثناء حذف التحويل: ' + err.message);
     }
 };
 
 window.deleteAllProcessedTransfers = async function() {
-    if (payUserRole !== 'admin') return;
+    if (payUserRole !== 'admin') {
+        alert('حذف السجلات المؤكدة/المرفوضة متاح للمدير العام فقط.');
+        return;
+    }
     const targets = transfersCache.filter(t => t.status === 'approved' || t.status === 'rejected');
     if (targets.length === 0) {
         alert('لا توجد تحويلات مؤكدة أو مرفوضة لحذفها.');
@@ -1222,16 +1408,16 @@ window.deleteAllProcessedTransfers = async function() {
     }
 
     const confirmed = confirm(
-        `تحذير: سيتم حذف عدد (${targets.length}) من التحويلات المؤكدة والمرفوضة نهائياً لتنظيف السجل.\nهل تريد المتابعة؟`
+        `تنبيه: سيتم حذف عدد (${targets.length}) من سجلات التحويلات المؤكدة والمرفوضة من الأرشيف فقط لتنظيف القائمة.\n` +
+        `(لن يتم المساس بدفعات سداد الآجل المعتمدة في حسابات العملاء).\nهل تريد المتابعة؟`
     );
     if (!confirmed) return;
 
     try {
         for (const item of targets) {
-            await cleanupLinkedCreditPayment(item);
             await deleteDoc(doc(db, "payment_transfers", item.id));
         }
-        alert(`تم حذف (${targets.length}) تحويل بنجاح!`);
+        alert(`تم تنظيف (${targets.length}) سجل تحويل بنجاح مع الحفاظ على جميع أرصدة العملاء!`);
     } catch (err) {
         alert('خطأ أثناء الحذف الجماعي للتحويلات: ' + err.message);
     }
@@ -1244,22 +1430,30 @@ onAuthStateChanged(auth, async (user) => {
     payUser = user || null;
     if (user) {
         try {
-            if (user.email === "haretg@gmail.com") {
+            if (isSuperAdminEmail(user.email)) {
                 payUserRole = "admin";
             } else {
                 const uSnap = await getDoc(doc(db, "users", user.email));
                 if (uSnap.exists()) {
                     const d = uSnap.data();
                     payUserRole = d.role || d.rol || d.col || "customer";
+                } else {
+                    payUserRole = "customer";
                 }
             }
             if (isStaff(payUserRole)) {
-                updatePendingTransfersBadge(pendingTransfersCount);
+                listenTransfersRealtime();
                 renderAdminTransfersQueue();
+            } else {
+                stopTransfersRealtime();
             }
-        } catch (_) {}
+        } catch (_) {
+            payUserRole = "customer";
+            stopTransfersRealtime();
+        }
     } else {
         payUserRole = 'customer';
+        stopTransfersRealtime();
     }
 });
 
@@ -1269,7 +1463,9 @@ async function bootstrapOmdaPaymentsCore() {
     initCartTransferPaymentUI();
     initClientCreditRepaymentButton();
     initAdminPaymentManagementUI();
-    listenTransfersRealtime();
+    if (payUser && isStaff(payUserRole)) {
+        listenTransfersRealtime();
+    }
 }
 
 if (document.readyState === 'loading') {

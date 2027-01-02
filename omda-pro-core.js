@@ -17,6 +17,12 @@ import {
     getFirestore, collection, addDoc, getDocs, doc, getDoc, setDoc,
     updateDoc, query, where, limit
 } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+import {
+    currentUserRole,
+    isStaffRole,
+    isManagerOrAccountantRole,
+    isDriverRole
+} from "./app.js";
 
 const firebaseConfig = {
     apiKey: "AIzaSyCU--Klxwfg7pDinUgS0UEde9cpmmsrDRM",
@@ -34,6 +40,7 @@ const db = getFirestore(app);
 let proUser = null;
 let proProductsCache = [];
 let proMarketCache = [];
+let ratingsByOrderCache = null;
 
 function esc(str) {
     if (str === null || str === undefined) return '';
@@ -43,6 +50,31 @@ function esc(str) {
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#039;');
+}
+
+function safeReceiptImgUrl(url) {
+    if (!url || typeof url !== 'string') return '';
+    const trimmed = url.trim();
+    if (/^https?:\/\//i.test(trimmed)) return trimmed;
+    if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) return trimmed;
+    return '';
+}
+
+function safePodSignature(url) {
+    if (!url || typeof url !== 'string') return '';
+    const trimmed = url.trim();
+    return /^data:image\/png;base64,[A-Za-z0-9+/=]+$/i.test(trimmed) ? trimmed : '';
+}
+
+function orderCountsTowardCreditDebt(order) {
+    if (!order) return false;
+    const isCredit = order.paymentMethod === 'credit'
+        || order.paymentStatus === 'credit_unpaid'
+        || String(order.paymentType || '').includes('آجل');
+    if (!isCredit) return false;
+    if (order.paymentStatus === 'rejected' || order.paymentStatus === 'verified') return false;
+    if (order.status === 'طلب آجل - بانتظار موافقة الإدارة' || String(order.paymentType || '').includes('بانتظار موافقة')) return false;
+    return true;
 }
 
 function isEn() {
@@ -423,12 +455,29 @@ function initInvoiceQrAndWeighbridge() {
             if (!invContent.innerHTML.trim() || invContent.querySelector('#proInvoiceQrBox')) return;
 
             const text = invContent.textContent || '';
-            const idMatch = text.match(/#([A-Za-z0-9_-]{4,})/);
-            const shortId = idMatch ? idMatch[1] : 'INV';
+            const piMatch = text.match(/Ref:\s*(PI-[A-Za-z0-9_-]+)/i);
+            const isProforma = Boolean(piMatch) || text.includes('PROFORMA INVOICE');
 
             const box = document.createElement('div');
             box.id = 'proInvoiceQrBox';
             box.style.cssText = 'margin-top:14px; padding-top:12px; border-top:1.5px dashed #cbd5e1; display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;';
+
+            if (isProforma) {
+                const piRef = piMatch ? piMatch[1] : 'PROFORMA';
+                const qrSvg = generateQrCodeSvg(`OMDA-PROFORMA:${piRef}|DATE:${new Date().toISOString().slice(0, 10)}`, 86);
+                box.innerHTML = `
+                    <div style="flex:1; min-width:180px; font-size:0.8rem; color:#374151;">
+                        <strong style="color:#173627; display:block;"><i class="fa-solid fa-qrcode"></i> Digital Export Proforma Seal</strong>
+                        <span>Ref: ${esc(piRef)}</span>
+                    </div>
+                    <div>${qrSvg}</div>
+                `;
+                (invContent.querySelector('#invoiceCanvasArea') || invContent).appendChild(box);
+                return;
+            }
+
+            const idMatch = text.match(/#([A-Za-z0-9_-]{4,})/);
+            const shortId = idMatch ? idMatch[1] : 'INV';
 
             const qrSvg = generateQrCodeSvg(`OMDA-INV:${shortId}|DATE:${new Date().toISOString().slice(0, 10)}`, 86);
             box.innerHTML = `
@@ -444,15 +493,23 @@ function initInvoiceQrAndWeighbridge() {
             (invContent.querySelector('#invoiceCanvasArea') || invContent).appendChild(box);
 
             try {
+                if (!proUser?.email) return;
+                const canViewAll = isStaffRole(currentUserRole) || isDriverRole(currentUserRole);
                 let matchedOrder = null;
                 if (shortId && shortId !== 'INV' && shortId.length >= 15) {
                     const directSnap = await getDoc(doc(db, "orders", shortId));
                     if (directSnap.exists()) {
-                        matchedOrder = { id: directSnap.id, ...directSnap.data() };
+                        const cand = { id: directSnap.id, ...directSnap.data() };
+                        if (canViewAll || String(cand.userEmail || '').toLowerCase() === proUser.email.toLowerCase()) {
+                            matchedOrder = cand;
+                        }
                     }
                 }
                 if (!matchedOrder && shortId && shortId !== 'INV') {
-                    const ordersSnap = await getDocs(query(collection(db, "orders"), limit(150)));
+                    const qOrd = canViewAll
+                        ? query(collection(db, "orders"), limit(150))
+                        : query(collection(db, "orders"), where("userEmail", "==", proUser.email), limit(100));
+                    const ordersSnap = await getDocs(qOrd);
                     ordersSnap.forEach(d => {
                         if (d.id.startsWith(shortId) || d.id === shortId) matchedOrder = { id: d.id, ...d.data() };
                     });
@@ -466,9 +523,7 @@ function initInvoiceQrAndWeighbridge() {
                     const payType = matchedOrder.paymentType || '';
                     const payStatus = matchedOrder.paymentStatus || '';
                     const transferRef = matchedOrder.transferRef || '';
-                    const receiptUrl = (matchedOrder.receiptUrl && /^https?:\/\//i.test(matchedOrder.receiptUrl))
-                        ? matchedOrder.receiptUrl
-                        : '';
+                    const receiptUrl = safeReceiptImgUrl(matchedOrder.receiptUrl);
 
                     const isPaidVerified = payStatus === 'verified' || (matchedOrder.status || '').includes('مدفوع');
                     const isPendingVerify = payStatus === 'pending_verification' || (matchedOrder.status || '').includes('بانتظار مراجعة التحويل');
@@ -505,28 +560,37 @@ function initInvoiceQrAndWeighbridge() {
                     if (receiptUrl) {
                         html += `
                             <div style="margin:5px 0 6px;">
-                                <a href="${esc(receiptUrl)}" target="_blank" rel="noopener noreferrer"
-                                   onclick="if(typeof window.openReceiptLightbox==='function'){event.preventDefault();window.openReceiptLightbox('${esc(receiptUrl)}');}"
-                                   style="display:inline-flex; align-items:center; gap:5px; background:#f0f7f4; border:1px solid #173627; color:#173627; padding:4px 10px; border-radius:6px; text-decoration:none; font-weight:800; font-size:0.76rem;">
+                                <button type="button" id="proInvoiceReceiptBtn"
+                                   style="display:inline-flex; align-items:center; gap:5px; background:#f0f7f4; border:1px solid #173627; color:#173627; padding:4px 10px; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.76rem;">
                                     <i class="fa-solid fa-receipt"></i> ${tr('عرض إيصال الدفع المرفق', 'View Attached Payment Receipt')}
-                                </a>
+                                </button>
                             </div>
                         `;
                     }
 
-                    // 2. وزن البسكول وتوقيع المستلم (كما هي)
+                    // 2. وزن البسكول وتوقيع المستلم (مع التحقق الصارم من صيغة التوقيع)
                     if (matchedOrder.weighbridgeNetKg) {
                         html += `<div style="color:#15803d; font-weight:700;"><i class="fa-solid fa-weight-scale"></i> ${tr('وزن البسكول الصافي:', 'Weighbridge Net:')} ${Number(matchedOrder.weighbridgeNetKg).toLocaleString()} ${tr('كجم', 'kg')} (${(matchedOrder.weighbridgeNetKg / 1000).toFixed(3)} ${tr('طن', 'Ton')})</div>`;
                     }
-                    if (matchedOrder.podSignature) {
+                    const safeSig = safePodSignature(matchedOrder.podSignature);
+                    if (safeSig) {
                         html += `
                             <div style="margin-top:6px;">
                                 <span style="font-size:0.75rem; color:#555;">${tr('توقيع المستلم بالمزرعة:', 'Recipient Signature:')} <strong>${esc(matchedOrder.podRecipient || '')}</strong></span><br>
-                                <img src="${matchedOrder.podSignature}" alt="Signature" style="max-height:46px; border:1px solid #e5e7eb; border-radius:4px; background:#fff; margin-top:2px;">
+                                <img src="${safeSig}" alt="Signature" style="max-height:46px; border:1px solid #e5e7eb; border-radius:4px; background:#fff; margin-top:2px;">
                             </div>
                         `;
                     }
                     metaEl.innerHTML = html;
+                    if (receiptUrl) {
+                        metaEl.querySelector('#proInvoiceReceiptBtn')?.addEventListener('click', () => {
+                            if (typeof window.openReceiptLightbox === 'function') {
+                                window.openReceiptLightbox(receiptUrl);
+                            } else if (/^https?:\/\//i.test(receiptUrl)) {
+                                window.open(receiptUrl, '_blank', 'noopener,noreferrer');
+                            }
+                        });
+                    }
                 }
             } catch (_) {}
         }).observe(invContent, { childList: true });
@@ -623,6 +687,10 @@ function openWeighbridgeModal() {
     document.getElementById('closeWbModalBtn')?.addEventListener('click', () => modal.remove());
 
     document.getElementById('saveWbTicketBtn')?.addEventListener('click', async () => {
+        if (!proUser || (!isStaffRole(currentUserRole) && !isDriverRole(currentUserRole))) {
+            alert(tr('إصدار تذاكر الميزان مقصور على السائقين والإدارة.', 'Weighbridge tickets are restricted to drivers and staff.'));
+            return;
+        }
         const { gross, tare, net } = calcNet();
         const plate = (document.getElementById('wbPlateInput')?.value || '').trim();
         const shortOrderId = (document.getElementById('wbOrderIdInput')?.value || '').trim().replace(/^#/, '');
@@ -648,7 +716,7 @@ function openWeighbridgeModal() {
             });
 
             if (shortOrderId) {
-                const ordersSnap = await getDocs(query(collection(db, "orders"), limit(120)));
+                const ordersSnap = await getDocs(query(collection(db, "orders"), limit(150)));
                 for (const d of ordersSnap.docs) {
                     if (d.id === shortOrderId || d.id.startsWith(shortOrderId)) {
                         await updateDoc(doc(db, "orders", d.id), {
@@ -937,17 +1005,25 @@ function initCreditGuardAndWhatsAppStatements() {
         summaryCards?.insertAdjacentElement('afterend', card);
 
         document.getElementById('saveProCreditLimitBtn')?.addEventListener('click', async () => {
+            if (!proUser || !isManagerOrAccountantRole(currentUserRole)) {
+                alert('تعديل السقف الائتماني مقصور على الإدارة والمحاسبين.');
+                return;
+            }
             const email = (document.getElementById('proCreditLimitEmail')?.value || '').trim().toLowerCase();
             const limitVal = Number(document.getElementById('proCreditLimitAmount')?.value || 0);
             if (!email) {
                 alert('الرجاء إدخال البريد الإلكتروني للعميل.');
                 return;
             }
+            const btn = document.getElementById('saveProCreditLimitBtn');
+            if (btn) btn.disabled = true;
             try {
                 await setDoc(doc(db, "users", email), { creditLimit: limitVal }, { merge: true });
                 alert(`تم تحديد السقف الائتماني للعميل (${email}) بمبلغ ${limitVal.toLocaleString()} ج.م بنجاح!`);
             } catch (err) {
                 alert(err.message);
+            } finally {
+                if (btn) btn.disabled = false;
             }
         });
     }
@@ -988,6 +1064,35 @@ function initCreditGuardAndWhatsAppStatements() {
         }).observe(accList, { childList: true });
     }
 
+    const computeCreditStatus = async (requestedAmount) => {
+        if (!proUser?.email) return { exceeded: false, available: 0, creditLimit: 50000, currentDebt: 0 };
+        const [uSnap, ordSnap, paySnap] = await Promise.all([
+            getDoc(doc(db, "users", proUser.email)),
+            getDocs(query(collection(db, "orders"), where("userEmail", "==", proUser.email), limit(150))),
+            getDocs(query(collection(db, "credit_payments"), where("clientEmail", "==", proUser.email), limit(150)))
+        ]);
+
+        const creditLimit = uSnap.exists() && typeof uSnap.data().creditLimit === 'number'
+            ? uSnap.data().creditLimit
+            : 50000;
+
+        let totalDebit = 0;
+        ordSnap.forEach(d => {
+            const o = d.data();
+            if (orderCountsTowardCreditDebt(o)) totalDebit += Number(o.total || 0);
+        });
+        let totalPaid = 0;
+        paySnap.forEach(d => {
+            totalPaid += Number(d.data().amount || 0);
+        });
+
+        const currentDebt = Math.max(0, totalDebit - totalPaid);
+        const available = Math.max(0, creditLimit - currentDebt);
+        const amt = Number(requestedAmount || 0);
+        return { exceeded: amt > available, available, creditLimit, currentDebt };
+    };
+    window.__omdaCheckCreditLimitAllowed = computeCreditStatus;
+
     const paySelect = document.getElementById('paymentTypeSelect');
     const summaryCard = document.querySelector('#cartModal .cart-summary-card');
     if (paySelect && summaryCard && !document.getElementById('proCreditGuardStatus')) {
@@ -1005,32 +1110,11 @@ function initCreditGuardAndWhatsAppStatements() {
             }
 
             try {
-                const [uSnap, ordSnap, paySnap] = await Promise.all([
-                    getDoc(doc(db, "users", proUser.email)),
-                    getDocs(query(collection(db, "orders"), where("userEmail", "==", proUser.email), limit(100))),
-                    getDocs(query(collection(db, "credit_payments"), where("clientEmail", "==", proUser.email), limit(100)))
-                ]);
-
-                const creditLimit = uSnap.exists() && typeof uSnap.data().creditLimit === 'number'
-                    ? uSnap.data().creditLimit
-                    : 50000;
-
-                let totalDebit = 0;
-                ordSnap.forEach(d => {
-                    const o = d.data();
-                    if ((o.paymentType || '').includes('آجل')) totalDebit += Number(o.total || 0);
-                });
-                let totalPaid = 0;
-                paySnap.forEach(d => {
-                    totalPaid += Number(d.data().amount || 0);
-                });
-
-                const currentDebt = Math.max(0, totalDebit - totalPaid);
-                const available = Math.max(0, creditLimit - currentDebt);
-                const cartTotal = Number(document.getElementById('cartTotalPrice')?.textContent || 0);
+                const cartTotal = Number(String(document.getElementById('cartTotalPrice')?.textContent || '0').replace(/[^\d.]/g, '')) || 0;
+                const { exceeded, available, creditLimit, currentDebt } = await computeCreditStatus(cartTotal);
 
                 statusDiv.style.display = 'block';
-                if (cartTotal > available) {
+                if (exceeded) {
                     statusDiv.dataset.exceeded = '1';
                     statusDiv.className = 'pro-credit-alert';
                     statusDiv.innerHTML = `
@@ -1052,6 +1136,10 @@ function initCreditGuardAndWhatsAppStatements() {
         if (cartItemsList) {
             new MutationObserver(evaluateCredit).observe(cartItemsList, { childList: true });
         }
+        const cartTotalPriceEl = document.getElementById('cartTotalPrice');
+        if (cartTotalPriceEl) {
+            new MutationObserver(evaluateCredit).observe(cartTotalPriceEl, { childList: true, characterData: true, subtree: true });
+        }
 
         const checkoutBtn = document.getElementById('checkoutBtn');
         checkoutBtn?.addEventListener('click', (e) => {
@@ -1063,9 +1151,6 @@ function initCreditGuardAndWhatsAppStatements() {
                 if (!proceedPending) {
                     e.stopImmediatePropagation();
                     paySelect.focus();
-                } else {
-                    const opt = paySelect.querySelector('option[value*="آجل"]');
-                    if (opt) opt.value = 'آجل (بانتظار موافقة السقف الائتماني)';
                 }
             }
         }, true);
@@ -1447,7 +1532,6 @@ function initFcrAndOrderRatings() {
     // عرض تقييم وتعليق العميل مباشرة داخل بطاقة الطلب في قائمة الإدارة
     const adminOrdersList = document.getElementById('adminOrdersList');
     if (adminOrdersList) {
-        let ratingsByOrderCache = null;
         new MutationObserver(async () => {
             const cards = adminOrdersList.querySelectorAll('.data-item');
             if (cards.length === 0) return;
@@ -1465,8 +1549,8 @@ function initFcrAndOrderRatings() {
                 cards.forEach(card => {
                     if (card.querySelector('.pro-admin-rating-inline')) return;
                     const previewBtn = card.querySelector('button[onclick^="previewInvoice"]');
-                    const match = previewBtn?.getAttribute('onclick')?.match(/previewInvoice\(['"]([^'"]+)['"]\)/);
-                    const fullOrderId = match ? match[1] : '';
+                    const match = previewBtn?.getAttribute('onclick')?.match(/previewInvoice\((?:decodeURIComponent\()?['"]([^'"]+)['"]\)?\)/);
+                    const fullOrderId = match ? decodeURIComponent(match[1]) : '';
                     const rating = fullOrderId ? ratingsByOrderCache[fullOrderId] : null;
                     if (!rating) return;
 
@@ -1526,21 +1610,29 @@ function openOrderRatingModal(orderId) {
     });
 
     document.getElementById('closeRatingModalBtn')?.addEventListener('click', () => modal.remove());
-    document.getElementById('submitOrderRatingBtn')?.addEventListener('click', async () => {
+    document.getElementById('submitOrderRatingBtn')?.addEventListener('click', async (ev) => {
+        const submitBtn = ev.currentTarget;
+        if (submitBtn.disabled) return;
         const note = (document.getElementById('proRatingNoteInput')?.value || '').trim();
+        submitBtn.disabled = true;
         try {
-            await addDoc(collection(db, "order_ratings"), {
+            const ratingData = {
                 orderId,
                 userEmail: proUser ? proUser.email : '',
                 stars: selectedStars,
                 note,
                 createdAt: new Date().toISOString()
-            });
+            };
+            await addDoc(collection(db, "order_ratings"), ratingData);
             await updateDoc(doc(db, "orders", orderId), { customerRating: selectedStars });
+            if (ratingsByOrderCache) {
+                ratingsByOrderCache[orderId] = ratingData;
+            }
             alert(tr('شكراً لك! تم تسجيل تقييمك بنجاح.', 'Thank you! Your rating has been recorded.'));
             modal.remove();
         } catch (err) {
             alert(err.message);
+            submitBtn.disabled = false;
         }
     });
 }

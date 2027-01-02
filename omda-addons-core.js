@@ -474,10 +474,14 @@ function initLiveShipmentTrackingAddon() {
 
     const observer = new MutationObserver(async () => {
         const btn = trackBox.querySelector('button[onclick^="previewInvoice"]');
-        if (!btn) return;
+        if (!btn) {
+            lastRenderedOrderId = '';
+            return;
+        }
         const match = btn.getAttribute('onclick')?.match(/previewInvoice\(['"]([^'"]+)['"]\)/);
         const orderId = match ? match[1] : '';
-        if (!orderId || orderId === lastRenderedOrderId || trackBox.querySelector('#customerLiveTrackWrapper')) return;
+        if (!orderId) return;
+        if (trackBox.querySelector('#customerLiveTrackWrapper') && orderId === lastRenderedOrderId) return;
 
         lastRenderedOrderId = orderId;
         await renderCustomerLiveTrackingMap(trackBox, orderId);
@@ -522,6 +526,7 @@ async function renderCustomerLiveTrackingMap(container, orderId) {
             });
         }
 
+        container.querySelector('#customerLiveTrackWrapper')?.remove();
         const wrapper = document.createElement('div');
         wrapper.id = 'customerLiveTrackWrapper';
         wrapper.style.marginTop = '12px';
@@ -547,7 +552,7 @@ async function renderCustomerLiveTrackingMap(container, orderId) {
 
         if (typeof window.L === 'undefined') return;
         const map = window.L.map('customerLiveTrackMap', { center: [destLat, destLng], zoom: 12 });
-        window.L.tileLayer('https://{s}.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18 }).addTo(map);
+        window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
 
         const farmIcon = window.L.divIcon({
             className: 'addon-farm-pin',
@@ -601,7 +606,7 @@ async function plotActiveCustomersOnAdminMap(map) {
             adminCustomersLayerGroup.clearLayers();
         }
 
-        const ordersSnap = await getDocs(query(collection(db, "orders"), limit(100)));
+        const ordersSnap = await getDocs(query(collection(db, "orders"), limit(150)));
         const clientPinIcon = window.L.divIcon({
             className: 'addon-admin-client-pin',
             html: `<div style="background:#0284c7; color:#fff; width:30px; height:30px; border-radius:50%; display:flex; align-items:center; justify-content:center; border:2px solid #fff; box-shadow:0 2px 6px rgba(0,0,0,0.35);"><i class="fa-solid fa-location-dot"></i></div>`,
@@ -636,7 +641,7 @@ async function plotActiveCustomersOnAdminMap(map) {
 // ==========================================
 async function loadProductsPricingMetadata() {
     try {
-        const snap = await getDocs(query(collection(db, "products"), limit(120)));
+        const snap = await getDocs(query(collection(db, "products"), limit(200)));
         coreProductsMap = {};
         snap.forEach(d => {
             coreProductsMap[d.id] = { id: d.id, ...d.data() };
@@ -656,32 +661,8 @@ function injectWholesaleFieldInAdminProductForm() {
         <input type="number" id="addonWholesalePrice" min="0" step="0.01" placeholder="مثال: 1020 (يُخصم الفرق تلقائياً عند طلب طن فأكثر)">
     `;
     prodPriceInput.closest('.input-group')?.insertAdjacentElement('afterend', group);
-
-    addProductForm.addEventListener('submit', () => {
-        const wsVal = Number(document.getElementById('addonWholesalePrice')?.value || 0);
-        const prodName = document.getElementById('prodName')?.value.trim();
-        const editId = document.getElementById('editProductId')?.value.trim();
-
-        setTimeout(async () => {
-            try {
-                if (editId) {
-                    await updateDoc(doc(db, "products", editId), {
-                        wholesalePrice: wsVal > 0 ? wsVal : 0,
-                        wholesaleMinQty: 20
-                    });
-                } else if (prodName && wsVal > 0) {
-                    const snap = await getDocs(query(collection(db, "products"), where("name", "==", prodName), limit(1)));
-                    snap.forEach(async (d) => {
-                        await updateDoc(doc(db, "products", d.id), {
-                            wholesalePrice: wsVal,
-                            wholesaleMinQty: 20
-                        });
-                    });
-                }
-                await loadProductsPricingMetadata();
-            } catch (_) {}
-        }, 1800);
-    });
+    // Wholesale price is read & saved directly by addProductForm inside omda-admin-core.js (no fragile setTimeout race)
+    window.__omdaRefreshPricingMetadata = loadProductsPricingMetadata;
 }
 
 function calculateCartWholesaleAndCoupons() {
@@ -692,44 +673,67 @@ function calculateCartWholesaleAndCoupons() {
 
     rawCart.forEach(item => {
         const key = item.id || item.name;
+        const unitQty = Math.max(1, Number(item.qty) || 1);
         if (!grouped[key]) {
             const meta = item.id ? coreProductsMap[item.id] : null;
+            const verifiedPrice = meta && Number(meta.price) > 0 ? Number(meta.price) : Number(item.price || 0);
             grouped[key] = {
                 ...item,
+                name: meta ? (meta.name || item.name || '') : (item.name || ''),
                 qty: 0,
-                unitPrice: Number(item.price || 0),
+                unitPrice: verifiedPrice,
                 wholesalePrice: meta && Number(meta.wholesalePrice) > 0 ? Number(meta.wholesalePrice) : 0,
                 minQty: (meta && Number(meta.wholesaleMinQty)) || 20
             };
         }
-        grouped[key].qty += 1;
+        grouped[key].qty += unitQty;
     });
 
     Object.values(grouped).forEach(g => {
         const lineNormal = g.unitPrice * g.qty;
         subtotal += lineNormal;
-        if (g.qty >= g.minQty) {
-            const effectiveWsPrice = (g.wholesalePrice > 0 && g.wholesalePrice < g.unitPrice)
-                ? g.wholesalePrice
-                : Math.round(g.unitPrice * 0.97);
-            wholesaleSavings += Math.max(0, (g.unitPrice - effectiveWsPrice) * g.qty);
+        if (g.qty >= g.minQty && g.wholesalePrice > 0 && g.wholesalePrice < g.unitPrice) {
+            wholesaleSavings += Math.max(0, (g.unitPrice - g.wholesalePrice) * g.qty);
         }
     });
 
     const afterWholesale = Math.max(0, subtotal - wholesaleSavings);
     let couponDiscount = 0;
-    if (activeCoupon && afterWholesale >= Number(activeCoupon.minOrder || 0)) {
+    if (activeCoupon && activeCoupon.active !== false && afterWholesale >= Number(activeCoupon.minOrder || 0)) {
         if (activeCoupon.type === 'percent') {
-            couponDiscount = Math.round(afterWholesale * (Number(activeCoupon.value) / 100));
+            const pct = Math.min(90, Math.max(0, Number(activeCoupon.value || 0)));
+            couponDiscount = Math.round(afterWholesale * (pct / 100));
         } else {
-            couponDiscount = Math.min(afterWholesale, Number(activeCoupon.value || 0));
+            couponDiscount = Math.min(afterWholesale, Math.max(0, Number(activeCoupon.value || 0)));
         }
     }
 
     const netTotal = Math.max(0, afterWholesale - couponDiscount);
-    lastCartDiscountSummary = { subtotal, wholesaleSavings, couponDiscount, netTotal };
+    lastCartDiscountSummary = { subtotal, wholesaleSavings, couponDiscount, netTotal, grouped };
     return lastCartDiscountSummary;
 }
+
+window.__omdaGetVerifiedCouponDiscount = function(afterWholesaleAmount) {
+    if (!activeCoupon || activeCoupon.active === false) return { code: '', discount: 0 };
+    const amt = Math.max(0, Number(afterWholesaleAmount || 0));
+    if (amt < Number(activeCoupon.minOrder || 0)) return { code: '', discount: 0 };
+    let discount = 0;
+    if (activeCoupon.type === 'percent') {
+        const pct = Math.min(90, Math.max(0, Number(activeCoupon.value || 0)));
+        discount = Math.round(amt * (pct / 100));
+    } else {
+        discount = Math.min(amt, Math.max(0, Number(activeCoupon.value || 0)));
+    }
+    return { code: activeCoupon.code || '', discount };
+};
+
+window.__omdaClearCoupon = function() {
+    activeCoupon = null;
+    const inp = document.getElementById('addonCouponInput');
+    if (inp) inp.value = '';
+    const msg = document.getElementById('addonCouponMsg');
+    if (msg) msg.textContent = '';
+};
 
 function initCartWholesaleAndCouponsUI() {
     const summaryCard = document.querySelector('#cartModal .cart-summary-card');
@@ -748,7 +752,7 @@ function initCartWholesaleAndCouponsUI() {
             <strong id="addonCouponVal">-0 ${tr('ج.م', 'EGP')}</strong>
         </div>
         <div class="addon-coupon-box">
-            <input type="text" id="addonCouponInput" placeholder="${tr('كود الخصم (مثال: OMDA10)', 'Promo Code (e.g. OMDA10)')}">
+            <input type="text" id="addonCouponInput" placeholder="${tr('كود الخصم (إن وجد)', 'Promo Code (if any)')}">
             <button type="button" id="addonApplyCouponBtn" class="addon-coupon-btn">${tr('تطبيق الكود', 'Apply')}</button>
         </div>
         <div id="addonCouponMsg" style="font-size:0.78rem; margin-top:4px;"></div>
@@ -783,7 +787,8 @@ function initCartWholesaleAndCouponsUI() {
             }
         }
 
-        if (cartTotalSpan && (stats.wholesaleSavings > 0 || stats.couponDiscount > 0)) {
+        // Always sync displayed total (prevents stale discounted total when coupon is cleared or qty drops)
+        if (cartTotalSpan) {
             cartTotalSpan.textContent = stats.netTotal;
         }
     };
@@ -796,21 +801,24 @@ function initCartWholesaleAndCouponsUI() {
     document.getElementById('addonApplyCouponBtn')?.addEventListener('click', async () => {
         const code = (document.getElementById('addonCouponInput')?.value || '').trim().toUpperCase();
         const msgEl = document.getElementById('addonCouponMsg');
-        if (!code) return;
+        if (!code) {
+            activeCoupon = null;
+            if (msgEl) msgEl.textContent = '';
+            refreshCartTotals();
+            return;
+        }
 
         try {
             const snap = await getDocs(query(collection(db, "coupons"), where("code", "==", code), limit(1)));
             let foundCoupon = null;
             snap.forEach(d => {
                 const c = d.data();
-                if (c.active !== false) foundCoupon = { id: d.id, ...c };
+                const val = Number(c.value || 0);
+                const validBounds = c.type === 'percent' ? (val > 0 && val <= 90) : (val > 0);
+                if (c.active !== false && validBounds) {
+                    foundCoupon = { id: d.id, ...c };
+                }
             });
-
-            if (!foundCoupon && (code === 'OMDA10' || code === 'FARM5')) {
-                foundCoupon = code === 'OMDA10'
-                    ? { code: 'OMDA10', type: 'percent', value: 10, minOrder: 2000 }
-                    : { code: 'FARM5', type: 'percent', value: 5, minOrder: 500 };
-            }
 
             if (!foundCoupon) {
                 activeCoupon = null;
@@ -822,8 +830,9 @@ function initCartWholesaleAndCouponsUI() {
                 return;
             }
 
-            const currentSub = calculateCartWholesaleAndCoupons().subtotal;
-            if (currentSub < Number(foundCoupon.minOrder || 0)) {
+            const stats = calculateCartWholesaleAndCoupons();
+            const afterWs = Math.max(0, stats.subtotal - stats.wholesaleSavings);
+            if (afterWs < Number(foundCoupon.minOrder || 0)) {
                 activeCoupon = null;
                 if (msgEl) {
                     msgEl.style.color = '#d97706';
@@ -849,6 +858,12 @@ function initCartWholesaleAndCouponsUI() {
 
     const checkoutBtn = document.getElementById('checkoutBtn');
     checkoutBtn?.addEventListener('click', async (e) => {
+        const payVal = document.getElementById('paymentTypeSelect')?.value || '';
+        // Electronic transfers are handled atomically by omda-payments-core.js
+        const isTransfer = payVal.includes('إنستا باي') || payVal.toLowerCase().includes('instapay')
+            || payVal.includes('محفظة') || (payVal.includes('كاش') && !payVal.includes('عند الاستلام'));
+        if (isTransfer) return;
+
         const stats = calculateCartWholesaleAndCoupons();
         if (stats.wholesaleSavings <= 0 && stats.couponDiscount <= 0) return;
 
@@ -873,17 +888,35 @@ function initCartWholesaleAndCouponsUI() {
             return;
         }
 
-        const paymentType = document.getElementById('paymentTypeSelect')?.value || 'مدفوع (نقدي/إلكتروني)';
+        const isCredit = payVal.includes('آجل');
+        if (isCredit && typeof window.__omdaCheckCreditLimitAllowed === 'function') {
+            const creditCheck = await window.__omdaCheckCreditLimitAllowed(stats.netTotal);
+            if (creditCheck && creditCheck.exceeded) {
+                const proceedPending = confirm(tr(
+                    `تنبيه: هذا الطلب يتجاوز الحد الائتماني المتاح لك (${creditCheck.available.toLocaleString()} ج.م).\nسيتم إرسال الطلب كـ "طلب آجل - بانتظار موافقة الإدارة". هل تريد المتابعة؟`,
+                    `Notice: This order exceeds your available credit (${creditCheck.available.toLocaleString()} EGP).\nIt will be submitted for admin approval. Continue?`
+                ));
+                if (!proceedPending) return;
+            }
+        }
+
         checkoutBtn.disabled = true;
 
         try {
             await setDoc(doc(db, "users", coreUser.email), { phone: phoneVal }, { merge: true });
 
-            const sanitizedItems = currentCart.map(item => ({
-                id: item.id || '',
-                name: item.name || '',
-                price: Number(item.price || 0)
-            })).filter(i => i.price > 0);
+            const sanitizedItems = Object.values(stats.grouped || {})
+                .filter(g => g.unitPrice > 0 && g.qty > 0)
+                .map(g => ({
+                    id: g.id || '',
+                    name: g.name || '',
+                    price: g.unitPrice,
+                    qty: g.qty
+                }));
+
+            if (sanitizedItems.length === 0 || !(stats.netTotal > 0)) {
+                throw new Error(tr('تعذر التحقق من أصناف السلة، يرجى إعادة المحاولة.', 'Unable to verify cart items.'));
+            }
 
             const lat = parseFloat(localStorage.getItem('omda_user_lat')) || 30.0444;
             const lng = parseFloat(localStorage.getItem('omda_user_lng')) || 31.2357;
@@ -896,9 +929,12 @@ function initCartWholesaleAndCouponsUI() {
                 wholesaleDiscount: stats.wholesaleSavings,
                 couponCode: activeCoupon ? activeCoupon.code : '',
                 couponDiscount: stats.couponDiscount,
+                discount: stats.wholesaleSavings + stats.couponDiscount,
                 total: stats.netTotal,
-                status: 'قيد المراجعة والشحن',
-                paymentType,
+                status: isCredit ? 'طلب آجل - بانتظار موافقة الإدارة' : 'قيد المراجعة والشحن',
+                paymentType: isCredit ? 'آجل (بانتظار موافقة الإدارة)' : (payVal || 'الدفع عند الاستلام (كاش)'),
+                paymentMethod: isCredit ? 'credit' : 'cod',
+                paymentStatus: isCredit ? 'credit_unpaid' : 'unpaid_cod',
                 lat,
                 lng,
                 assignedVehicle: 'غير محدد',
@@ -914,7 +950,7 @@ function initCartWholesaleAndCouponsUI() {
                 localStorage.removeItem('omda_cart');
             }
 
-            activeCoupon = null;
+            window.__omdaClearCoupon();
             const cartModal = document.getElementById('cartModal');
             if (cartModal) cartModal.style.display = 'none';
 
@@ -1879,7 +1915,7 @@ function initAdminFiltersAndExcelExports() {
         `;
         accSummary.insertAdjacentElement('afterend', bar);
 
-        document.getElementById('addonExportAccountingExportBtn')?.addEventListener('click', async (e) => {
+        document.getElementById('addonExportAccountingExcelBtn')?.addEventListener('click', async (e) => {
             const btn = e.currentTarget;
             const origHtml = btn.innerHTML;
             btn.disabled = true;
@@ -1893,7 +1929,13 @@ function initAdminFiltersAndExcelExports() {
                 const ledger = {};
                 ordersSnap.forEach(d => {
                     const o = d.data();
-                    if ((o.paymentType || '').includes('آجل')) {
+                    const isCredit = o.paymentMethod === 'credit' || o.paymentStatus === 'credit_unpaid' || String(o.paymentType || '').includes('آجل');
+                    const countsAsDebt = isCredit
+                        && o.paymentStatus !== 'rejected'
+                        && o.paymentStatus !== 'verified'
+                        && o.status !== 'طلب آجل - بانتظار موافقة الإدارة'
+                        && !String(o.paymentType || '').includes('بانتظار موافقة');
+                    if (countsAsDebt) {
                         const email = o.userEmail || 'غير معروف';
                         if (!ledger[email]) ledger[email] = { email, phone: o.phone || '', debit: 0, paid: 0 };
                         ledger[email].debit += Number(o.total || 0);

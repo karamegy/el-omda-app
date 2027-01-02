@@ -8,7 +8,6 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.Spinner;
-import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
@@ -34,16 +33,32 @@ public class CalculatorFragment extends Fragment {
         SwipeRefreshLayout swipe = v.findViewById(R.id.swipeRefreshDynamic);
         swipe.setEnabled(false);
         root = v.findViewById(R.id.dynamicContentRoot);
+        // Refresh live market prices silently in the background so Ration Mixer uses fresh prices
+        FirebaseRepo.fetchMarketPrices(new FirebaseRepo.DataCallback<List<Models.MarketPrice>>() {
+            @Override public void onSuccess(List<Models.MarketPrice> data) {
+                if (isAdded() && data != null && !data.isEmpty()) {
+                    LocalCache.saveMarketPrices(requireContext(), data);
+                }
+            }
+            @Override public void onError(String error) {}
+        });
         buildUI();
     }
 
+    @Override
+    public void onDestroyView() {
+        root = null;
+        super.onDestroyView();
+    }
+
     private void buildUI() {
+        if (!isAdded() || root == null) return;
         root.removeAllViews();
 
         // 1. Smart Livestock Feed Calculator
         LinearLayout feedCard = UiKit.heroCard(requireContext());
         feedCard.addView(UiKit.heading(requireContext(), I18n.t("حاسبة الأعلاف والتغذية الذكية للمزارع", "Smart Farm Feed Calculator")));
-        feedCard.addView(UiKit.subtext(requireContext(), I18n.t("احسب احتياج مزرعتك اليومي والشهري والتكلفة وأضف الكمية للسلة فوراً", "Calculate daily & cycle feed requirements and add to cart")));
+        feedCard.addView(UiKit.subtext(requireContext(), I18n.t("احسب احتياج مزرعتك اليومي والشهري والتكلفة التقديرية وأضف الكمية للسلة", "Calculate daily & cycle feed requirements and add to cart")));
 
         String[] species = {
                 I18n.t("دواجن تسمين (بادي/نامي/ناهي)", "Broiler Poultry"),
@@ -53,6 +68,7 @@ public class CalculatorFragment extends Fragment {
                 I18n.t("أغنام وماعز", "Sheep & Goats"),
                 I18n.t("أسماك بلطي وبوري (طافي)", "Floating Fish Feed")
         };
+        String[] speciesKeywords = {"تسمين", "بياض", "عجول", "حلاب", "أغنام", "أسماك"};
         double[] dailyRates = {0.11, 0.115, 6.5, 8.0, 1.2, 0.035};
         double[] defaultBagPrices = {1070, 960, 820, 880, 790, 1150};
 
@@ -79,32 +95,49 @@ public class CalculatorFragment extends Fragment {
         root.addView(feedCard);
 
         btnCalc.setOnClickListener(v -> {
-            int idx = spType.getSelectedItemPosition();
-            double heads = Math.max(1, FirebaseRepo.num(etHeads.getText().toString(), 1));
-            double days = Math.max(1, FirebaseRepo.num(etDays.getText().toString(), 1));
+            if (!isAdded()) return;
+            int idx = Math.max(0, Math.min(species.length - 1, spType.getSelectedItemPosition()));
+            double heads = Math.max(1, Math.min(1_000_000, FirebaseRepo.num(etHeads.getText().toString(), 1)));
+            double days = Math.max(1, Math.min(365, FirebaseRepo.num(etDays.getText().toString(), 1)));
             int bagKg = spBag.getSelectedItemPosition() == 1 ? 25 : 50;
 
             double dailyKg = heads * dailyRates[idx];
             double totalKg = dailyKg * days;
             double tons = totalKg / 1000.0;
-            int bags = (int) Math.ceil(totalKg / bagKg);
-            double unitPrice = bagKg == 25 ? Math.round(defaultBagPrices[idx] / 2.0) : defaultBagPrices[idx];
-            double estCost = bags * unitPrice;
+            long rawBags = (long) Math.ceil(totalKg / bagKg);
+            int cartBags = (int) Math.min(500L, Math.max(1L, rawBags));
+
+            // Prefer live catalog product price if a matching product exists in store
+            Models.Product matchedLive = findMatchingStoreProduct(speciesKeywords[idx]);
+            double baseBag50Price = (matchedLive != null && matchedLive.price > 0) ? matchedLive.price : defaultBagPrices[idx];
+            double unitPrice = bagKg == 25 ? Math.round(baseBag50Price / 2.0) : baseBag50Price;
+            double estCost = rawBags * unitPrice;
 
             resBox.removeAllViews();
             resBox.addView(UiKit.divider(requireContext()));
             resBox.addView(UiKit.label(requireContext(), String.format(Locale.US, "%s %.1f كجم/يوم | %s %.2f طن",
                     I18n.t("الاستهلاك اليومي:", "Daily:"), dailyKg, I18n.t("إجمالي الدورة:", "Total:"), tons)));
-            resBox.addView(UiKit.heading(requireContext(), String.format(Locale.US, "%d %s • %,.0f %s",
-                    bags, I18n.t("شكارة", "Bags"), estCost, I18n.t("ج.م", "EGP"))));
+            resBox.addView(UiKit.heading(requireContext(), String.format(Locale.US, "%,d %s • %,.0f %s",
+                    rawBags, I18n.t("شكارة", "Bags"), estCost, I18n.t("ج.م", "EGP"))));
+            if (matchedLive == null) {
+                resBox.addView(UiKit.subtext(requireContext(), I18n.t("* السعر تقديري استرشادي وقد يختلف حسب آخر تحديث للمتجر.", "* Estimated price; check store catalog for latest pricing.")));
+            }
 
-            Button btnAdd = UiKit.emeraldButton(requireContext(), I18n.t("إضافة (" + bags + ") شكارة للسلة فوراً", "Add (" + bags + ") Bags to Cart"));
+            String addLabel = rawBags > 500
+                    ? I18n.t("إضافة (500) شكارة للسلة (الحد الأقصى للطلب الواحد)", "Add (500) Bags to Cart (Max per order)")
+                    : I18n.t("إضافة (" + cartBags + ") شكارة للسلة فوراً", "Add (" + cartBags + ") Bags to Cart");
+            Button btnAdd = UiKit.emeraldButton(requireContext(), addLabel);
             btnAdd.setOnClickListener(x -> {
-                Models.Product p = new Models.Product();
-                p.id = "calc_" + idx + "_" + bagKg;
-                p.name = species[idx] + " (" + bagKg + " كجم)";
-                p.price = unitPrice;
-                LocalCache.addToCart(requireContext(), p, Math.min(500, bags));
+                Models.Product p;
+                if (matchedLive != null && bagKg == 50) {
+                    p = matchedLive;
+                } else {
+                    p = new Models.Product();
+                    p.id = "calc_" + idx + "_" + bagKg;
+                    p.name = species[idx] + " (" + bagKg + " كجم)";
+                    p.price = unitPrice;
+                }
+                LocalCache.addToCart(requireContext(), p, cartBags);
                 if (getActivity() instanceof MainActivity) {
                     MainActivity ma = (MainActivity) getActivity();
                     ma.refreshCartBadge();
@@ -114,7 +147,7 @@ public class CalculatorFragment extends Fragment {
             resBox.addView(btnAdd);
         });
 
-        // 2. Ration Mixer (Protein Balancer linked to Market Prices)
+        // 2. Ration Mixer (Protein Balancer linked to Live Market Prices)
         LinearLayout mixCard = UiKit.card(requireContext());
         mixCard.addView(UiKit.heading(requireContext(), I18n.t("حاسبة تركيب العليقة وموازنة البروتين (Ration Mixer)", "Smart Ration Mixer & Protein Balancer")));
         mixCard.addView(UiKit.subtext(requireContext(), I18n.t("حساب نسب الذرة والصويا والردة والمركزات بالطن بتسعير البورصة الحية", "Exact kg ratios of Corn, Soya, Bran & Concentrates at live prices")));
@@ -151,8 +184,9 @@ public class CalculatorFragment extends Fragment {
         root.addView(mixCard);
 
         btnMix.setOnClickListener(v -> {
-            int fIdx = spFormula.getSelectedItemPosition();
-            double tons = Math.max(0.5, FirebaseRepo.num(etTons.getText().toString(), 1));
+            if (!isAdded()) return;
+            int fIdx = Math.max(0, Math.min(ratios.length - 1, spFormula.getSelectedItemPosition()));
+            double tons = Math.max(0.5, Math.min(500, FirebaseRepo.num(etTons.getText().toString(), 1)));
             List<Models.MarketPrice> mp = LocalCache.getMarketPrices(requireContext());
             if (mp.isEmpty()) mp = FirebaseRepo.defaultMarketPrices();
 
@@ -193,6 +227,16 @@ public class CalculatorFragment extends Fragment {
             });
             mixOut.addView(btnAddMix);
         });
+    }
+
+    private Models.Product findMatchingStoreProduct(String keyword) {
+        if (!isAdded() || keyword == null || keyword.isEmpty()) return null;
+        for (Models.Product p : LocalCache.getProducts(requireContext())) {
+            if (!p.isExportProduct() && p.price > 0 && p.name != null && p.name.contains(keyword)) {
+                return p;
+            }
+        }
+        return null;
     }
 
     private void addMixItem(String id, String name, double cost) {

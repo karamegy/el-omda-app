@@ -49,14 +49,15 @@ public class CategoryChipAdapter extends RecyclerView.Adapter<CategoryChipAdapte
     @Override
     public void onBindViewHolder(@NonNull ChipVH holder, int position) {
         Models.Category c = items.get(position);
-        boolean active = c.id.equals(selectedId);
-        holder.tv.setText(c.displayName(I18n.isEn()));
+        String cid = (c != null && c.id != null) ? c.id : "";
+        boolean active = cid.equals(selectedId);
+        holder.tv.setText(c != null ? c.displayName(I18n.isEn()) : "");
         holder.tv.setBackgroundResource(active ? R.drawable.bg_chip_active : R.drawable.bg_chip_inactive);
         holder.tv.setTextColor(ContextCompat.getColor(holder.tv.getContext(), active ? R.color.royal_gold_bright : R.color.text_primary));
         holder.tv.setOnClickListener(v -> {
-            selectedId = c.id;
+            selectedId = cid;
             notifyDataSetChanged();
-            listener.onSelected(c.id);
+            listener.onSelected(cid);
         });
     }
 

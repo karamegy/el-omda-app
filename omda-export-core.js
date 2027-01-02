@@ -11,8 +11,14 @@ import {
     updateDoc,
     deleteDoc,
     query,
+    where,
     limit
 } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+import {
+    currentUserRole,
+    isStaffRole,
+    isAdminRole
+} from "./app.js";
 
 // ==========================================
 // 1. التهيئة والاتصال بقاعدة البيانات والجلسة
@@ -506,18 +512,25 @@ function injectExportHubUI() {
         manageBtn.className = 'tab-btn';
         manageBtn.innerHTML = '<i class="fa-solid fa-sliders"></i> إدارة بوابة التصدير';
         manageBtn.addEventListener('click', () => {
+            if (!isStaffRole(currentUserRole)) return;
             activeAdminExportSubTab = 'specs';
-            if (typeof window.switchAdminTab === 'function') {
-                window.switchAdminTab('export_portal_manage');
-            } else {
-                openAdminExportControlCenterOnly();
-            }
+            document.querySelectorAll('.admin-panel').forEach(p => { p.style.display = 'none'; });
+            document.querySelectorAll('#adminSection .admin-tabs .tab-btn').forEach(b => b.classList.remove('active'));
+            if (typeof window.stopAdminChatListeners === 'function') window.stopAdminChatListeners();
+            openAdminExportControlCenterOnly();
         });
         if (tabExportBtn.nextSibling) {
             adminTabs.insertBefore(manageBtn, tabExportBtn.nextSibling);
         } else {
             adminTabs.appendChild(manageBtn);
         }
+        // Hide Export Control Center whenever any other admin tab button is clicked (works with lazy-loaded admin-core)
+        adminTabs.addEventListener('click', (ev) => {
+            const clickedTab = ev.target.closest('.tab-btn');
+            if (clickedTab && clickedTab.id !== 'tabExportPortalManageBtn') {
+                hideAdminExportControlCenter();
+            }
+        });
     }
 
     // إنشاء حاوية لوحة تحكم بوابة التصدير كقسم مستقل (Sibling) خارج قائمة الطلبات
@@ -939,12 +952,23 @@ function renderExportTrackingTab(container) {
     container.querySelector('#runExportTrackBtn')?.addEventListener('click', async () => {
         const raw = (document.getElementById('exportTrackInput')?.value || '').trim().replace(/^#/, '').toLowerCase();
         const resultArea = document.getElementById('exportTrackResultArea');
-        if (!raw || !resultArea) return;
+        if (!resultArea) return;
+        if (!exportCurrentUser?.email) {
+            resultArea.innerHTML = `<p style="color:#b91c1c; font-weight:bold;">${tx('يرجى تسجيل الدخول أولاً لتتبع شحنات التصدير الخاصة بك.', 'Please sign in first to track your export shipments.')}</p>`;
+            return;
+        }
+        if (raw.length < 3) {
+            resultArea.innerHTML = `<p style="color:#b45309; font-weight:bold;">${tx('يرجى إدخال 3 أحرف أو أرقام على الأقل من رقم الشحنة أو الحاوية.', 'Please enter at least 3 characters of your shipment or container reference.')}</p>`;
+            return;
+        }
 
         resultArea.innerHTML = `<p style="color:#666;">${tx('جاري البحث في سجلات التصدير...', 'Searching export records...')}</p>`;
 
         try {
-            const snap = await getDocs(query(collection(db, "rfq_orders"), limit(100)));
+            const qTrack = isStaffRole(currentUserRole)
+                ? query(collection(db, "rfq_orders"), limit(150))
+                : query(collection(db, "rfq_orders"), where("userEmail", "==", exportCurrentUser.email), limit(60));
+            const snap = await getDocs(qTrack);
             let matched = null;
             snap.forEach(d => {
                 const data = d.data();
@@ -1199,7 +1223,11 @@ async function renderAdminExportSpecsManager(container) {
 
     document.getElementById('adminExpSpecCancelBtn')?.addEventListener('click', resetForm);
 
-    document.getElementById('seedDefaultExportSpecsBtn')?.addEventListener('click', async () => {
+    document.getElementById('seedDefaultExportSpecsBtn')?.addEventListener('click', async (ev) => {
+        if (!isStaffRole(currentUserRole)) return;
+        const btn = ev.currentTarget;
+        if (btn.disabled) return;
+        btn.disabled = true;
         try {
             for (const item of DEFAULT_EXPORT_SPECS) {
                 const { id, ...cleanData } = item;
@@ -1210,11 +1238,15 @@ async function renderAdminExportSpecsManager(container) {
             renderAdminExportSpecsManager(container);
         } catch (err) {
             alert('خطأ أثناء الحفظ: ' + err.message);
+            btn.disabled = false;
         }
     });
 
     document.getElementById('adminExpSpecForm')?.addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (!isStaffRole(currentUserRole)) return;
+        const saveBtn = document.getElementById('adminExpSpecSaveBtn');
+        if (saveBtn?.disabled) return;
         const editId = document.getElementById('adminExpSpecId').value.trim();
         const payload = {
             nameAr: document.getElementById('adminExpSpecNameAr').value.trim(),
@@ -1231,6 +1263,7 @@ async function renderAdminExportSpecsManager(container) {
             updatedAt: new Date().toISOString()
         };
 
+        if (saveBtn) saveBtn.disabled = true;
         try {
             if (!exportSpecsFromDb) {
                 for (const defItem of DEFAULT_EXPORT_SPECS) {
@@ -1251,6 +1284,7 @@ async function renderAdminExportSpecsManager(container) {
             renderAdminExportSpecsManager(container);
         } catch (err) {
             alert('حدث خطأ أثناء الحفظ في Firestore: ' + err.message);
+            if (saveBtn) saveBtn.disabled = false;
         }
     });
 
@@ -1310,8 +1344,10 @@ async function renderAdminExportSpecsManager(container) {
 
         listEl.querySelectorAll('.btn-del-exp-spec').forEach(btn => {
             btn.addEventListener('click', async () => {
+                if (!isStaffRole(currentUserRole)) return;
                 if (!confirm('هل أنت متأكد من حذف هذا الصنف من بوابة التصدير؟')) return;
                 const delId = btn.dataset.id;
+                btn.disabled = true;
                 try {
                     if (!exportSpecsFromDb) {
                         for (const defItem of DEFAULT_EXPORT_SPECS) {
@@ -1327,6 +1363,7 @@ async function renderAdminExportSpecsManager(container) {
                     renderAdminExportSpecsManager(container);
                 } catch (err) {
                     alert('خطأ أثناء الحذف: ' + err.message);
+                    btn.disabled = false;
                 }
             });
         });
@@ -1392,7 +1429,7 @@ function renderAdminExportSettingsManager(container) {
                 <label>الوصف التعريفي لبوابة التصدير (إنجليزي)</label>
                 <textarea id="cfgExpDescEn" rows="2" style="width:100%; padding:8px; border-radius:8px; border:1px solid #ccc;" required>${escapeHtml(cfg.heroDescEn)}</textarea>
             </div>
-            <button type="submit" class="btn-submit" style="margin-top:6px;">
+            <button type="submit" id="saveExpSettingsSubmitBtn" class="btn-submit" style="margin-top:6px;">
                 <i class="fa-solid fa-floppy-disk"></i> حفظ وتطبيق إعدادات بوابة التصدير
             </button>
         </form>
@@ -1400,6 +1437,9 @@ function renderAdminExportSettingsManager(container) {
 
     document.getElementById('adminExpSettingsForm')?.addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (!isStaffRole(currentUserRole)) return;
+        const btn = document.getElementById('saveExpSettingsSubmitBtn');
+        if (btn?.disabled) return;
         const updatedSettings = {
             enabled: document.getElementById('cfgExpEnabled').value === 'true',
             defaultUsdRate: Number(document.getElementById('cfgExpUsdRate').value) || 50.5,
@@ -1416,6 +1456,7 @@ function renderAdminExportSettingsManager(container) {
             updatedAt: new Date().toISOString()
         };
 
+        if (btn) btn.disabled = true;
         try {
             await setDoc(doc(db, "export_settings", "general"), updatedSettings, { merge: true });
             exportSettingsCache = { ...DEFAULT_EXPORT_SETTINGS, ...updatedSettings };
@@ -1424,6 +1465,8 @@ function renderAdminExportSettingsManager(container) {
             alert('تم حفظ وتحديث إعدادات بوابة التصدير بنجاح!');
         } catch (err) {
             alert('حدث خطأ أثناء حفظ الإعدادات: ' + err.message);
+        } finally {
+            if (btn) btn.disabled = false;
         }
     });
 }
@@ -1487,6 +1530,9 @@ function renderAdminExportDocsManager(container) {
 
     document.getElementById('adminExpDocForm')?.addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (!isStaffRole(currentUserRole)) return;
+        const saveBtn = document.getElementById('adminExpDocSaveBtn');
+        if (saveBtn?.disabled) return;
         const editId = document.getElementById('adminExpDocId').value.trim();
         const payload = {
             code: document.getElementById('adminExpDocCode').value.trim(),
@@ -1498,6 +1544,7 @@ function renderAdminExportDocsManager(container) {
             updatedAt: new Date().toISOString()
         };
 
+        if (saveBtn) saveBtn.disabled = true;
         try {
             if (!exportDocsFromDb) {
                 for (const defDoc of DEFAULT_EXPORT_DOCS) {
@@ -1517,6 +1564,7 @@ function renderAdminExportDocsManager(container) {
             renderAdminExportDocsManager(container);
         } catch (err) {
             alert('خطأ أثناء الحفظ: ' + err.message);
+            if (saveBtn) saveBtn.disabled = false;
         }
     });
 
@@ -1557,8 +1605,10 @@ function renderAdminExportDocsManager(container) {
 
         listEl.querySelectorAll('.btn-del-exp-doc').forEach(btn => {
             btn.addEventListener('click', async () => {
+                if (!isStaffRole(currentUserRole)) return;
                 if (!confirm('هل تريد حذف هذا المستند من قائمة التصدير؟')) return;
                 const delId = btn.dataset.id;
+                btn.disabled = true;
                 try {
                     if (!exportDocsFromDb) {
                         for (const defDoc of DEFAULT_EXPORT_DOCS) {
@@ -1574,6 +1624,7 @@ function renderAdminExportDocsManager(container) {
                     renderAdminExportDocsManager(container);
                 } catch (err) {
                     alert('خطأ أثناء الحذف: ' + err.message);
+                    btn.disabled = false;
                 }
             });
         });
@@ -1584,10 +1635,11 @@ function renderAdminExportDocsManager(container) {
 async function loadAdminExportProList() {
     const list = document.getElementById('adminExportProList');
     if (!list) return;
+    if (!isStaffRole(currentUserRole)) return;
     list.innerHTML = '<p style="color:#888;">جاري تحميل ملفات التصدير...</p>';
 
     try {
-        const snap = await getDocs(query(collection(db, "rfq_orders"), limit(60)));
+        const snap = await getDocs(query(collection(db, "rfq_orders"), limit(120)));
         exportRfqsCache = [];
         snap.forEach(d => exportRfqsCache.push({ id: d.id, ...d.data() }));
 
@@ -1596,6 +1648,7 @@ async function loadAdminExportProList() {
             return;
         }
 
+        const canDelRfq = isAdminRole(currentUserRole);
         list.innerHTML = exportRfqsCache.map(r => {
             const safeId = escapeHtml(r.id);
             const currentStep = Number(r.exportStageStep || 1);
@@ -1615,9 +1668,9 @@ async function loadAdminExportProList() {
                             <button type="button" class="btn-proforma-inv" data-id="${safeId}" style="background:var(--primary); color:var(--accent); border:none; padding:6px 12px; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem;">
                                 <i class="fa-solid fa-file-invoice-dollar"></i> إصدار Proforma Invoice ($)
                             </button>
-                            <button type="button" class="btn-del-exp-rfq" data-id="${safeId}" style="background:#dc2626; color:#fff; border:none; padding:6px 10px; border-radius:6px; cursor:pointer; font-weight:bold; font-size:0.8rem;" title="حذف الطلب">
+                            ${canDelRfq ? `<button type="button" class="btn-del-exp-rfq" data-id="${safeId}" style="background:#dc2626; color:#fff; border:none; padding:6px 10px; border-radius:6px; cursor:pointer; font-weight:bold; font-size:0.8rem;" title="حذف الطلب">
                                 <i class="fa-solid fa-trash"></i>
-                            </button>
+                            </button>` : ''}
                         </div>
                     </div>
                     <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap:8px; background:#f8faf9; padding:10px; border-radius:8px;">
@@ -1647,6 +1700,8 @@ async function loadAdminExportProList() {
 
         list.querySelectorAll('.btn-save-exp-meta').forEach(btn => {
             btn.addEventListener('click', async () => {
+                if (!isStaffRole(currentUserRole)) return;
+                if (btn.disabled) return;
                 const id = btn.dataset.id;
                 const step = Number(document.getElementById(`expStage_${id}`)?.value || 1);
                 const containerNo = document.getElementById(`expCont_${id}`)?.value.trim() || '';
@@ -1654,6 +1709,7 @@ async function loadAdminExportProList() {
                 const quotedUsdPerTon = Number(document.getElementById(`expUsdPrice_${id}`)?.value || 0);
                 const stageObj = EXPORT_SHIPMENT_STAGES.find(s => s.step === step);
 
+                btn.disabled = true;
                 try {
                     await updateDoc(doc(db, "rfq_orders", id), {
                         exportStageStep: step,
@@ -1667,19 +1723,26 @@ async function loadAdminExportProList() {
                     loadAdminExportProList();
                 } catch (e) {
                     alert('خطأ أثناء التحديث: ' + e.message);
+                    btn.disabled = false;
                 }
             });
         });
 
         list.querySelectorAll('.btn-del-exp-rfq').forEach(btn => {
             btn.addEventListener('click', async () => {
+                if (!isAdminRole(currentUserRole)) {
+                    alert('حذف طلبات التصدير متاح للمدير العام فقط.');
+                    return;
+                }
                 if (!confirm('هل تريد حذف طلب التصدير هذا نهائياً؟')) return;
+                btn.disabled = true;
                 try {
                     await deleteDoc(doc(db, "rfq_orders", btn.dataset.id));
                     alert('تم حذف الطلب بنجاح!');
                     loadAdminExportProList();
                 } catch (e) {
                     alert('خطأ أثناء الحذف: ' + e.message);
+                    btn.disabled = false;
                 }
             });
         });
@@ -1746,13 +1809,35 @@ function openExportProformaInvoice(rfq) {
     modal.style.display = 'flex';
     const closeBtn = document.getElementById('closeInvoiceModalBtn');
     const saveImgBtn = document.getElementById('saveInvoiceImgBtn');
+    const printBtn = document.getElementById('printInvoiceBtn');
+
+    const exportProformaImage = async () => {
+        const area = document.getElementById('invoiceCanvasArea');
+        if (!area) return;
+        if (typeof window.html2canvas !== 'function') {
+            window.print();
+            return;
+        }
+        try {
+            const canvas = await window.html2canvas(area, { scale: 2, useCORS: true, backgroundColor: '#ffffff', logging: false });
+            const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+            if (!blob) { window.print(); return; }
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `Proforma_PI-${(rfq.id || '').slice(0, 6).toUpperCase()}.png`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (_) {
+            window.print();
+        }
+    };
+
     if (closeBtn) closeBtn.onclick = () => { modal.style.display = 'none'; };
-    if (saveImgBtn) {
-        saveImgBtn.onclick = () => {
-            const printBtn = document.getElementById('printInvoiceBtn');
-            if (printBtn) printBtn.click();
-        };
-    }
+    if (saveImgBtn) saveImgBtn.onclick = exportProformaImage;
+    if (printBtn) printBtn.onclick = exportProformaImage;
 }
 
 // ==========================================

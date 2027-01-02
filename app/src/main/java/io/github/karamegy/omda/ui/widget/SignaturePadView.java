@@ -10,6 +10,7 @@ import android.util.AttributeSet;
 import android.util.Base64;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewParent;
 
 import java.io.ByteArrayOutputStream;
 
@@ -17,6 +18,9 @@ public class SignaturePadView extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
     private boolean hasSigned = false;
+    private float lastX = 0f;
+    private float lastY = 0f;
+    private float totalStrokeDist = 0f;
 
     public SignaturePadView(Context context) {
         super(context);
@@ -47,15 +51,28 @@ public class SignaturePadView extends View {
     public boolean onTouchEvent(MotionEvent event) {
         float x = event.getX();
         float y = event.getY();
-        getParent().requestDisallowInterceptTouchEvent(true);
+        ViewParent parent = getParent();
         switch (event.getAction()) {
             case MotionEvent.ACTION_DOWN:
+                if (parent != null) parent.requestDisallowInterceptTouchEvent(true);
                 path.moveTo(x, y);
-                hasSigned = true;
+                lastX = x;
+                lastY = y;
                 return true;
             case MotionEvent.ACTION_MOVE:
+                if (parent != null) parent.requestDisallowInterceptTouchEvent(true);
                 path.lineTo(x, y);
+                totalStrokeDist += (float) Math.hypot(x - lastX, y - lastY);
+                lastX = x;
+                lastY = y;
+                if (totalStrokeDist >= 18f) {
+                    hasSigned = true;
+                }
                 invalidate();
+                return true;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                if (parent != null) parent.requestDisallowInterceptTouchEvent(false);
                 return true;
             default:
                 return super.onTouchEvent(event);
@@ -69,16 +86,29 @@ public class SignaturePadView extends View {
     public void clear() {
         path.reset();
         hasSigned = false;
+        totalStrokeDist = 0f;
         invalidate();
     }
 
     public String toDataUrlPng() {
-        Bitmap bmp = Bitmap.createBitmap(Math.max(1, getWidth()), Math.max(1, getHeight()), Bitmap.Config.ARGB_8888);
-        Canvas c = new Canvas(bmp);
-        draw(c);
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        bmp.compress(Bitmap.CompressFormat.PNG, 90, baos);
-        bmp.recycle();
-        return "data:image/png;base64," + Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+        int rawW = Math.max(1, getWidth());
+        int rawH = Math.max(1, getHeight());
+        Bitmap full = Bitmap.createBitmap(rawW, rawH, Bitmap.Config.ARGB_8888);
+        Bitmap exportBmp = full;
+        try {
+            Canvas c = new Canvas(full);
+            draw(c);
+            int maxW = 480;
+            if (rawW > maxW) {
+                int targetH = Math.max(1, Math.round(rawH * ((float) maxW / rawW)));
+                exportBmp = Bitmap.createScaledBitmap(full, maxW, targetH, true);
+            }
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            exportBmp.compress(Bitmap.CompressFormat.PNG, 90, baos);
+            return "data:image/png;base64," + Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+        } finally {
+            if (exportBmp != full && !exportBmp.isRecycled()) exportBmp.recycle();
+            if (!full.isRecycled()) full.recycle();
+        }
     }
 }

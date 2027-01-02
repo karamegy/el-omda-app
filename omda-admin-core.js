@@ -4,7 +4,9 @@ import {
     currentUser,
     currentUserRole,
     escapeHtml,
+    isSuperAdminEmail,
     isAdminRole,
+    isManagerOrAccountantRole,
     isStaffRole,
     isDriverRole,
     t,
@@ -21,6 +23,21 @@ import {
     getCurrentDeviceLocation,
     renderChatBubbles
 } from "./app.js";
+
+function jsSafeUri(str) {
+    return encodeURIComponent(String(str || '')).replace(/'/g, '%27');
+}
+
+function orderCountsTowardCreditDebt(order) {
+    if (!order) return false;
+    const isCredit = order.paymentMethod === 'credit'
+        || order.paymentStatus === 'credit_unpaid'
+        || String(order.paymentType || '').includes('آجل');
+    if (!isCredit) return false;
+    if (order.paymentStatus === 'rejected' || order.paymentStatus === 'verified') return false;
+    if (order.status === 'طلب آجل - بانتظار موافقة الإدارة' || String(order.paymentType || '').includes('بانتظار موافقة')) return false;
+    return true;
+}
 
 // ==========================================
 // === متغيرات وعناصر لوحة الإدارة وبوابة السائق ===
@@ -440,14 +457,16 @@ async function loadAdminAccounting() {
     const summaryBox = document.getElementById('accountingSummaryCards');
     const listBox = document.getElementById('adminAccountingList');
     if (!summaryBox || !listBox) return;
+    if (!isStaffRole(currentUserRole)) return;
 
     listBox.innerHTML = 'جاري تجميع البيانات المحاسبية...';
 
     try {
-        const [ordersSnap, paymentsSnap] = await Promise.all([
-            getDocs(query(collection(db, "orders"), limit(200))),
-            getDocs(query(collection(db, "credit_payments"), limit(200)))
-        ]);
+        const fetchOrd = () => getDocs(query(collection(db, "orders"), orderBy("createdAt", "desc"), limit(400)))
+            .catch(() => getDocs(query(collection(db, "orders"), limit(400))));
+        const fetchPay = () => getDocs(query(collection(db, "credit_payments"), orderBy("createdAt", "desc"), limit(500)))
+            .catch(() => getDocs(query(collection(db, "credit_payments"), limit(500))));
+        const [ordersSnap, paymentsSnap] = await Promise.all([fetchOrd(), fetchPay()]);
 
         let totalSales = 0;
         let totalCashSales = 0;
@@ -460,20 +479,24 @@ async function loadAdminAccounting() {
         ordersSnap.forEach(d => {
             const o = { id: d.id, ...d.data() };
             const amount = Number(o.total || 0);
-            totalSales += amount;
-            const isCredit = (o.paymentType || '').includes('آجل');
+            if (o.paymentStatus === 'rejected') return;
+            const isCredit = o.paymentMethod === 'credit' || o.paymentStatus === 'credit_unpaid' || String(o.paymentType || '').includes('آجل');
 
             if (isCredit) {
                 creditOrdersCache.push(o);
-                totalCreditSales += amount;
-                const email = o.userEmail || 'غير معروف';
-                if (!clientLedger[email]) {
-                    clientLedger[email] = { email, phone: o.phone || '', debit: 0, paid: 0, payments: [], orders: [] };
+                if (orderCountsTowardCreditDebt(o)) {
+                    totalSales += amount;
+                    totalCreditSales += amount;
+                    const email = o.userEmail || 'غير معروف';
+                    if (!clientLedger[email]) {
+                        clientLedger[email] = { email, phone: o.phone || '', debit: 0, paid: 0, payments: [], orders: [] };
+                    }
+                    clientLedger[email].debit += amount;
+                    clientLedger[email].orders.push(o);
+                    if (o.phone && !clientLedger[email].phone) clientLedger[email].phone = o.phone;
                 }
-                clientLedger[email].debit += amount;
-                clientLedger[email].orders.push(o);
-                if (o.phone && !clientLedger[email].phone) clientLedger[email].phone = o.phone;
             } else {
+                totalSales += amount;
                 totalCashSales += amount;
             }
         });
@@ -491,9 +514,9 @@ async function loadAdminAccounting() {
             clientLedger[email].payments.push(p);
         });
 
-        creditPaymentsCache.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+        creditPaymentsCache.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
         Object.values(clientLedger).forEach(cl => {
-            cl.payments.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+            cl.payments.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
         });
 
         currentLedgerLedgerMap = clientLedger;
@@ -510,7 +533,7 @@ async function loadAdminAccounting() {
                     <strong style="display:block; font-size:1.2rem; color:#16a34a;">${(totalCashSales + totalCreditPaid).toLocaleString()} ج.م</strong>
                 </div>
                 <div style="background:#fff; padding:14px; border-radius:10px; border:1px solid var(--border-color); border-right:4px solid var(--accent);">
-                    <span style="font-size:0.8rem; color:#666;">إجمالي فواتير الآجل</span>
+                    <span style="font-size:0.8rem; color:#666;">إجمالي فواتير الآجل المعتمدة</span>
                     <strong style="display:block; font-size:1.2rem; color:var(--accent);">${totalCreditSales.toLocaleString()} ج.م</strong>
                 </div>
                 <div style="background:#fff; padding:14px; border-radius:10px; border:1px solid var(--border-color); border-right:4px solid #dc2626;">
@@ -527,7 +550,7 @@ async function loadAdminAccounting() {
                 const rem = Math.max(0, c.debit - c.paid);
                 const overpaid = c.paid > c.debit ? (c.paid - c.debit) : 0;
                 const safeEmail = escapeHtml(c.email);
-                const encodedEmail = encodeURIComponent(c.email);
+                const encodedEmail = jsSafeUri(c.email);
 
                 return `
                     <div class="data-item" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
@@ -626,7 +649,7 @@ function renderClientLedgerModalContent(email) {
     const ledger = currentLedgerLedgerMap[email] || { email, phone: '', debit: 0, paid: 0, payments: [], orders: [] };
     const rem = Math.max(0, ledger.debit - ledger.paid);
     const safeEmail = escapeHtml(email);
-    const encodedEmail = encodeURIComponent(email);
+    const encodedEmail = jsSafeUri(email);
 
     const paymentsHtml = ledger.payments.length === 0
         ? '<p style="color:#888; font-size:0.85rem; padding:8px 0;">لا توجد دفعات سداد مسجلة لهذا العميل بعد.</p>'
@@ -1205,6 +1228,10 @@ adminSendChatForm?.addEventListener('submit', async (e) => {
 // ==========================================
 addProductForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (!isStaffRole(currentUserRole)) {
+        alert('عذراً، إدارة المنتجات مقصورة على الإدارة والموظفين.');
+        return;
+    }
     const saveBtn = document.getElementById('saveProductBtn');
     if (saveBtn?.disabled) return;
 
@@ -1212,9 +1239,15 @@ addProductForm?.addEventListener('submit', async (e) => {
     const fileInput = document.getElementById('prodFile');
     const prodNameEnInput = document.getElementById('prodNameEn');
     const priceNum = Number(document.getElementById('prodPrice').value);
+    const wholesaleInput = document.getElementById('addonWholesalePrice');
+    const wholesaleNum = wholesaleInput ? Number(wholesaleInput.value || 0) : 0;
 
     if (!(priceNum >= 0)) {
         alert('يرجى إدخال سعر صحيح للمنتج.');
+        return;
+    }
+    if (wholesaleNum > 0 && wholesaleNum >= priceNum) {
+        alert('سعر الجملة يجب أن يكون أقل من سعر التجزئة.');
         return;
     }
     
@@ -1242,6 +1275,8 @@ addProductForm?.addEventListener('submit', async (e) => {
             name: document.getElementById('prodName').value.trim(),
             nameEn: prodNameEnInput ? prodNameEnInput.value.trim() : '',
             price: priceNum,
+            wholesalePrice: wholesaleNum > 0 ? wholesaleNum : 0,
+            wholesaleMinQty: 20,
             category: document.getElementById('prodCategory').value,
             mediaUrl: mediaUrl,
             mediaType: mediaType,
@@ -1261,7 +1296,11 @@ addProductForm?.addEventListener('submit', async (e) => {
         }
         
         addProductForm.reset();
+        if (wholesaleInput) wholesaleInput.value = '';
         editingOldMediaUrl = '';
+        if (typeof window.__omdaRefreshPricingMetadata === 'function') {
+            window.__omdaRefreshPricingMetadata();
+        }
         loadAdminProductsList();
     } catch (err) {
         alert('خطأ أثناء حفظ المنتج: ' + err.message);
@@ -1275,6 +1314,8 @@ if(cancelEditBtn) {
     cancelEditBtn.addEventListener('click', () => {
         addProductForm.reset();
         document.getElementById('editProductId').value = '';
+        const wsEl = document.getElementById('addonWholesalePrice');
+        if (wsEl) wsEl.value = '';
         editingOldMediaUrl = '';
         document.getElementById('productFormTitle').textContent = 'إضافة منتج أو منشور جديد للمتجر';
         document.getElementById('saveProductBtn').textContent = 'نشر المنتج الآن';
@@ -1290,13 +1331,14 @@ export async function loadAdminProductsList() {
         list.innerHTML = '';
         products.forEach(p => {
             const id = escapeHtml(p.id);
+            const encId = jsSafeUri(p.id);
             const mediaBadge = p.mediaType === 'video' ? '<span style="background:#173627; color:#fff; font-size:0.7rem; padding:2px 6px; border-radius:4px; margin-right:5px;">فيديو</span>' : '';
             list.innerHTML += `
                 <div class="data-item" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                     <div><strong>${escapeHtml(p.name)}</strong> ${p.nameEn ? `(${escapeHtml(p.nameEn)})` : ''} ${mediaBadge} - <span style="color:var(--accent); font-weight:bold;">${escapeHtml(p.price)} ج.م</span> (${escapeHtml(p.category)})</div>
                     <div>
-                        <button onclick="editProductById('${id}')" style="background:#234d39; color:#fff; border:none; padding:5px 10px; border-radius:5px; cursor:pointer;"><i class="fa-solid fa-pen"></i> تعديل</button>
-                        <button onclick="deleteProduct('${id}')" style="background:#e63946; color:#fff; border:none; padding:5px 10px; border-radius:5px; cursor:pointer; margin-right:5px;"><i class="fa-solid fa-trash"></i> حذف</button>
+                        <button onclick="editProductById(decodeURIComponent('${encId}'))" style="background:#234d39; color:#fff; border:none; padding:5px 10px; border-radius:5px; cursor:pointer;"><i class="fa-solid fa-pen"></i> تعديل</button>
+                        <button onclick="deleteProduct(decodeURIComponent('${encId}'))" style="background:#e63946; color:#fff; border:none; padding:5px 10px; border-radius:5px; cursor:pointer; margin-right:5px;"><i class="fa-solid fa-trash"></i> حذف</button>
                     </div>
                 </div>`;
         });
@@ -1307,7 +1349,7 @@ export async function loadAdminProductsList() {
     } else {
         list.innerHTML = 'جاري التحميل...';
         try {
-            const snapshot = await getDocs(query(collection(db, "products"), limit(100)));
+            const snapshot = await getDocs(query(collection(db, "products"), limit(150)));
             const fetched = [];
             snapshot.forEach(docSnap => fetched.push({ id: docSnap.id, ...docSnap.data() }));
             renderList(fetched);
@@ -1321,10 +1363,10 @@ window.loadAdminProductsList = loadAdminProductsList;
 window.editProductById = function(id) {
     const p = resolveProduct(id);
     if (!p) return;
-    editProduct(p.id, p.name, p.price, p.category, p.mediaUrl || '', p.mediaType || 'image', p.nameEn || '');
+    editProduct(p.id, p.name, p.price, p.category, p.mediaUrl || '', p.mediaType || 'image', p.nameEn || '', p.wholesalePrice || 0);
 };
 
-window.editProduct = function(id, name, price, category, mediaUrl, mediaType, nameEn = '') {
+window.editProduct = function(id, name, price, category, mediaUrl, mediaType, nameEn = '', wholesalePrice = 0) {
     document.getElementById('editProductId').value = id;
     editingOldMediaUrl = mediaUrl || '';
     editingOldMediaType = mediaType || 'image';
@@ -1333,6 +1375,8 @@ window.editProduct = function(id, name, price, category, mediaUrl, mediaType, na
     const prodNameEnInput = document.getElementById('prodNameEn');
     if (prodNameEnInput) prodNameEnInput.value = nameEn;
     document.getElementById('prodPrice').value = price;
+    const wsEl = document.getElementById('addonWholesalePrice');
+    if (wsEl) wsEl.value = wholesalePrice > 0 ? wholesalePrice : '';
     document.getElementById('prodCategory').value = category;
     document.getElementById('productFormTitle').textContent = 'تعديل المنتج';
     document.getElementById('saveProductBtn').textContent = 'حفظ التعديلات';
@@ -1341,6 +1385,10 @@ window.editProduct = function(id, name, price, category, mediaUrl, mediaType, na
 };
 
 window.deleteProduct = async function(id) {
+    if (!isStaffRole(currentUserRole)) {
+        alert('عذراً، حذف المنتجات مقصور على الإدارة والموظفين.');
+        return;
+    }
     if (confirm('هل أنت متأكد من حذف هذا المنتج نهائياً؟')) {
         try {
             await deleteDoc(doc(db, "products", id));
@@ -1354,6 +1402,10 @@ window.deleteProduct = async function(id) {
 
 addCategoryForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (!isStaffRole(currentUserRole)) {
+        alert('عذراً، إدارة الأقسام مقصورة على الإدارة والموظفين.');
+        return;
+    }
     const saveCatBtn = document.getElementById('saveCatBtn');
     if (saveCatBtn?.disabled) return;
 
@@ -1364,6 +1416,10 @@ addCategoryForm?.addEventListener('submit', async (e) => {
     const catIcon = document.getElementById('catIconInput').value.trim();
 
     if (!catId || !catName) return;
+    if (!/^[a-zA-Z0-9_-]{2,40}$/.test(catId)) {
+        alert('معرف القسم يجب أن يحتوي على حروف إنجليزية وأرقام أو _ أو - فقط (من 2 إلى 40 حرفاً).');
+        return;
+    }
 
     if (saveCatBtn) saveCatBtn.disabled = true;
     try {
@@ -1420,12 +1476,13 @@ export async function loadCategoriesForAdmin() {
         list.innerHTML = '';
         categories.forEach(c => {
             const safeId = escapeHtml(c.id);
+            const encId = jsSafeUri(c.id);
             list.innerHTML += `
                 <div class="data-item" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                     <div><i class="${escapeHtml(c.icon)}"></i> <strong>${escapeHtml(c.name)}</strong> ${c.nameEn ? `(${escapeHtml(c.nameEn)})` : ''} - <code>${safeId}</code></div>
                     <div>
-                        <button onclick='editCategory("${safeId}")' style="background:#234d39; color:#fff; border:none; padding:5px 10px; border-radius:5px; cursor:pointer;"><i class="fa-solid fa-pen"></i> تعديل</button>
-                        <button onclick='deleteCategory("${safeId}")' style="background:#e63946; color:#fff; border:none; padding:5px 10px; border-radius:5px; cursor:pointer; margin-right:5px;"><i class="fa-solid fa-trash"></i> حذف</button>
+                        <button onclick="editCategory(decodeURIComponent('${encId}'))" style="background:#234d39; color:#fff; border:none; padding:5px 10px; border-radius:5px; cursor:pointer;"><i class="fa-solid fa-pen"></i> تعديل</button>
+                        <button onclick="deleteCategory(decodeURIComponent('${encId}'))" style="background:#e63946; color:#fff; border:none; padding:5px 10px; border-radius:5px; cursor:pointer; margin-right:5px;"><i class="fa-solid fa-trash"></i> حذف</button>
                     </div>
                 </div>`;
         });
@@ -1434,15 +1491,23 @@ export async function loadCategoriesForAdmin() {
     if (allCategoriesCache.length > 0) {
         renderList(allCategoriesCache);
     } else {
-        const snapshot = await getDocs(collection(db, "categories"));
-        const fetched = [];
-        snapshot.forEach(docSnap => fetched.push({ id: docSnap.id, ...docSnap.data() }));
-        renderList(fetched);
+        try {
+            const snapshot = await getDocs(collection(db, "categories"));
+            const fetched = [];
+            snapshot.forEach(docSnap => fetched.push({ id: docSnap.id, ...docSnap.data() }));
+            renderList(fetched);
+        } catch (err) {
+            list.innerHTML = '<p style="color:#dc2626;">تعذر تحميل الأقسام.</p>';
+        }
     }
 }
 window.loadCategoriesForAdmin = loadCategoriesForAdmin;
 
 window.deleteCategory = async function(id) {
+    if (!isStaffRole(currentUserRole)) {
+        alert('عذراً، حذف الأقسام مقصور على الإدارة والموظفين.');
+        return;
+    }
     if (confirm('هل أنت متأكد من حذف هذا القسم؟')) {
         try {
             await deleteDoc(doc(db, "categories", id));
@@ -1483,6 +1548,7 @@ document.addEventListener('click', async (e) => {
 
 addVehicleForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (!isStaffRole(currentUserRole)) return;
     const saveVehBtn = document.getElementById('saveVehicleBtn');
     if (saveVehBtn?.disabled) return;
 
@@ -1550,13 +1616,13 @@ async function loadVehiclesList() {
         snapshot.forEach(docSnap => {
             const v = { id: docSnap.id, ...docSnap.data() };
             vehiclesCache.push(v);
-            const id = escapeHtml(docSnap.id);
+            const encId = jsSafeUri(docSnap.id);
             list.innerHTML += `
                 <div class="data-item" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
                     <div>سيارة: <strong>${escapeHtml(v.plate)}</strong> (${escapeHtml(v.model)}) | السائق المسؤول: <span style="color:var(--primary); font-weight:bold;">${escapeHtml(v.driver)}</span></div>
                     <div>
-                        <button onclick="editVehicleById('${id}')" style="background:#234d39; color:#fff; border:none; padding:5px 10px; border-radius:5px; cursor:pointer;"><i class="fa-solid fa-pen"></i> تعديل</button>
-                        <button onclick="deleteVehicle('${id}')" style="background:#e63946; color:#fff; border:none; padding:5px 10px; border-radius:5px; cursor:pointer; margin-right:5px;"><i class="fa-solid fa-trash"></i> حذف</button>
+                        <button onclick="editVehicleById(decodeURIComponent('${encId}'))" style="background:#234d39; color:#fff; border:none; padding:5px 10px; border-radius:5px; cursor:pointer;"><i class="fa-solid fa-pen"></i> تعديل</button>
+                        <button onclick="deleteVehicle(decodeURIComponent('${encId}'))" style="background:#e63946; color:#fff; border:none; padding:5px 10px; border-radius:5px; cursor:pointer; margin-right:5px;"><i class="fa-solid fa-trash"></i> حذف</button>
                     </div>
                 </div>`;
         });
@@ -1599,6 +1665,7 @@ window.editVehicle = function(id, plate, model, driver, lat, lng) {
 };
 
 window.deleteVehicle = async function(id) {
+    if (!isStaffRole(currentUserRole)) return;
     if (confirm('هل أنت متأكد من حذف سيارة الأسطول هذه؟')) {
         try {
             await deleteDoc(doc(db, "vehicles", id));
@@ -1613,21 +1680,29 @@ window.deleteVehicle = async function(id) {
 async function loadDriversDropdown() {
     const select = document.getElementById('vehDriverSelect');
     if (!select) return;
-    const snapshot = await getDocs(query(collection(db, "users"), limit(100)));
-    select.innerHTML = '<option value="">اختر السائق الموظف</option>';
-    snapshot.forEach(docSnap => {
-        const u = docSnap.data();
-        const userRole = u.role || u.rol || u.col;
-        if (['driver', 'employee', 'admin', 'assistant_manager'].includes(userRole)) {
-            select.innerHTML += `<option value="${escapeHtml(u.email)}">${escapeHtml(u.name || u.email)} (${escapeHtml(userRole)})</option>`;
-        }
-    });
+    try {
+        const snapshot = await getDocs(query(collection(db, "users"), limit(150)));
+        select.innerHTML = '<option value="">اختر السائق الموظف</option>';
+        snapshot.forEach(docSnap => {
+            const u = docSnap.data();
+            const userRole = u.role || u.rol || u.col;
+            if (['driver', 'employee', 'admin', 'assistant_manager'].includes(userRole)) {
+                select.innerHTML += `<option value="${escapeHtml(u.email || docSnap.id)}">${escapeHtml(u.name || u.email || docSnap.id)} (${escapeHtml(userRole)})</option>`;
+            }
+        });
+    } catch (err) {
+        select.innerHTML = '<option value="">تعذر تحميل قائمة السائقين</option>';
+    }
 }
 
 // ==========================================
 // === 8. التبويبات الإدارية، الطلبات، الرتب، الإشعارات، وخريطة الأسطول ===
 // ==========================================
 window.switchAdminTab = function(tabName) {
+    if (!isStaffRole(currentUserRole)) {
+        alert('عذراً، هذه اللوحة مخصصة للإدارة والموظفين فقط.');
+        return;
+    }
     if (tabName === 'users' && !isAdminRole(currentUserRole)) {
         alert('عذراً، إدارة الرتب والصلاحيات مخصصة للمدير العام (Admin) فقط.');
         return;
@@ -1711,15 +1786,17 @@ async function loadAdminExportRfqs() {
     if (!list) return;
     list.innerHTML = 'جاري الجلب...';
     try {
-        const snapshot = await getDocs(query(collection(db, "rfq_orders"), limit(60)));
+        const snapshot = await getDocs(query(collection(db, "rfq_orders"), orderBy("createdAt", "desc"), limit(120)))
+            .catch(() => getDocs(query(collection(db, "rfq_orders"), limit(120))));
         list.innerHTML = '';
         if (snapshot.empty) {
             list.innerHTML = '<p style="color:#888;">لا توجد طلبات تصدير أو عينات حالياً.</p>';
             return;
         }
+        const canDel = isAdminRole(currentUserRole);
         snapshot.forEach(docSnap => {
             const r = docSnap.data();
-            const id = escapeHtml(docSnap.id);
+            const encId = jsSafeUri(docSnap.id);
             const isSample = r.type === 'sample_request' || r.incoterm === 'SAMPLE';
             const badgeHtml = isSample
                 ? `<span style="background:var(--accent); color:var(--primary-dark); padding:2px 8px; border-radius:4px; font-size:0.75rem; font-weight:bold; margin-inline-end:6px;">عينة فحص</span>`
@@ -1737,7 +1814,7 @@ async function loadAdminExportRfqs() {
                         <div style="display:flex; flex-direction:column; gap:5px; justify-content:center;">
                             <a href="https://wa.me/${(r.phone || '').replace(/[^0-9]/g, '')}?text=${waMsg}" target="_blank" rel="noopener noreferrer" style="background:#25D366; color:#fff; padding:6px 12px; border-radius:6px; text-decoration:none; text-align:center; font-weight:bold; font-size:0.85rem;"><i class="fa-brands fa-whatsapp"></i> تواصل واتساب</a>
                             <a href="tel:${escapeHtml(r.phone)}" style="background:#0284c7; color:#fff; padding:6px 12px; border-radius:6px; text-decoration:none; text-align:center; font-weight:bold; font-size:0.85rem;"><i class="fa-solid fa-phone"></i> اتصال مباشر</a>
-                            <button onclick="deleteRfqOrder('${id}')" style="background:#dc2626; color:#fff; border:none; padding:5px; border-radius:5px; cursor:pointer; font-size:0.8rem;"><i class="fa-solid fa-trash"></i> حذف الطلب</button>
+                            ${canDel ? `<button onclick="deleteRfqOrder(decodeURIComponent('${encId}'))" style="background:#dc2626; color:#fff; border:none; padding:5px; border-radius:5px; cursor:pointer; font-size:0.8rem;"><i class="fa-solid fa-trash"></i> حذف الطلب</button>` : ''}
                         </div>
                     </div>
                 </div>`;
@@ -1748,72 +1825,107 @@ async function loadAdminExportRfqs() {
 }
 
 window.deleteRfqOrder = async function(id) {
+    if (!isAdminRole(currentUserRole)) {
+        alert('حذف طلبات التصدير متاح للمدير العام فقط.');
+        return;
+    }
     if (confirm('هل أنت متأكد من حذف هذا الطلب؟')) {
-        await deleteDoc(doc(db, "rfq_orders", id));
-        alert('تم حذف الطلب بنجاح');
-        loadAdminExportRfqs();
+        try {
+            await deleteDoc(doc(db, "rfq_orders", id));
+            alert('تم حذف الطلب بنجاح');
+            loadAdminExportRfqs();
+        } catch (err) {
+            alert('خطأ أثناء الحذف: ' + err.message);
+        }
     }
 };
 
 async function loadAllOrders() {
     const list = document.getElementById('adminOrdersList');
     if (!list) return;
-    const [snapshot, vehiclesSnap] = await Promise.all([
-        getDocs(query(collection(db, "orders"), limit(80))),
-        getDocs(collection(db, "vehicles"))
-    ]);
+    if (!isStaffRole(currentUserRole)) return;
+    try {
+        const fetchOrd = () => getDocs(query(collection(db, "orders"), orderBy("createdAt", "desc"), limit(250)))
+            .catch(() => getDocs(query(collection(db, "orders"), limit(250))));
+        const [snapshot, vehiclesSnap] = await Promise.all([
+            fetchOrd(),
+            getDocs(collection(db, "vehicles"))
+        ]);
 
-    vehiclesCache = [];
-    let vehicleOptions = '<option value="">اختر السيارة للأسطول</option>';
-    vehiclesSnap.forEach(v => {
-        const vData = { id: v.id, ...v.data() };
-        vehiclesCache.push(vData);
-        vehicleOptions += `<option value="${escapeHtml(vData.plate)}">${escapeHtml(vData.plate)} (سائق: ${escapeHtml(vData.driver)})</option>`;
-    });
+        vehiclesCache = [];
+        let vehicleOptions = '<option value="">اختر السيارة للأسطول</option>';
+        vehiclesSnap.forEach(v => {
+            const vData = { id: v.id, ...v.data() };
+            vehiclesCache.push(vData);
+            vehicleOptions += `<option value="${escapeHtml(vData.plate)}">${escapeHtml(vData.plate)} (سائق: ${escapeHtml(vData.driver)})</option>`;
+        });
 
-    list.innerHTML = '';
-    if (snapshot.empty) {
-        list.innerHTML = '<p style="color:#888; text-align:center; padding:15px;">لا توجد طلبات شراء حالياً.</p>';
-        return;
+        list.innerHTML = '';
+        if (snapshot.empty) {
+            list.innerHTML = '<p style="color:#888; text-align:center; padding:15px;">لا توجد طلبات شراء حالياً.</p>';
+            return;
+        }
+
+        const canDeleteOrder = isAdminRole(currentUserRole);
+        snapshot.forEach(docSnap => {
+            const o = docSnap.data();
+            const id = docSnap.id;
+            const safeId = escapeHtml(id);
+            const encId = jsSafeUri(id);
+            ordersCache[id] = o;
+            list.innerHTML += `
+                <div class="data-item">
+                    <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+                        <div>
+                             طلب #${safeId.slice(0,6)} | العميل: <strong>${escapeHtml(o.userEmail)}</strong> | الهاتف: <strong style="color:var(--primary);">${escapeHtml(o.phone || 'غير مسجل')}</strong><br>
+                             الإجمالي: <strong>${escapeHtml(o.total)} ج.م</strong> (${escapeHtml(o.paymentType)}) | الحالة: <span style="color:green; font-weight:bold;">${escapeHtml(o.status)}</span> | السيارة المعينة: <strong>${escapeHtml(o.assignedVehicle || 'غير محدد')}</strong>
+                        </div>
+                        <div>
+                            <button onclick="previewInvoice(decodeURIComponent('${encId}'))" style="background:#173627; color:#fff; border:none; padding:5px 10px; border-radius:5px; cursor:pointer;"><i class="fa-solid fa-file-invoice"></i> معاينة وتنزيل الفاتورة</button>
+                            ${canDeleteOrder ? `<button onclick="deleteOrderAdmin(decodeURIComponent('${encId}'))" style="background:#dc2626; color:#fff; border:none; padding:5px 10px; border-radius:5px; cursor:pointer; margin-right:4px;"><i class="fa-solid fa-trash"></i> حذف الفاتورة</button>` : ''}
+                        </div>
+                    </div>
+                    <div style="margin-top:10px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+                        <select id="assignVeh_${safeId}" style="padding:5px; border-radius:5px; border:1px solid #ccc;">${vehicleOptions}</select>
+                        <button onclick="assignVehicleToOrder(decodeURIComponent('${encId}'))" style="background:#173627; color:#fff; border:none; padding:5px 10px; border-radius:4px; cursor:pointer;">تعيين السيارة للشحنة</button>
+                        <button onclick="updateOrderStatus(decodeURIComponent('${encId}'), 'تم التسليم بنجاح')" style="background:green; color:#fff; border:none; padding:5px 10px; border-radius:4px; cursor:pointer;">تم التسليم</button>
+                    </div>
+                </div>`;
+        });
+    } catch (err) {
+        list.innerHTML = '<p style="color:#dc2626; padding:12px;">تعذر تحميل الطلبات: ' + escapeHtml(err.message) + '</p>';
     }
-
-    snapshot.forEach(docSnap => {
-        const o = docSnap.data();
-        const id = docSnap.id;
-        const safeId = escapeHtml(id);
-        ordersCache[id] = o;
-        list.innerHTML += `
-            <div class="data-item">
-                <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:10px;">
-                    <div>
-                         طلب #${safeId.slice(0,6)} | العميل: <strong>${escapeHtml(o.userEmail)}</strong> | الهاتف: <strong style="color:var(--primary);">${escapeHtml(o.phone || 'غير مسجل')}</strong><br>
-                         الإجمالي: <strong>${escapeHtml(o.total)} ج.م</strong> (${escapeHtml(o.paymentType)}) | الحالة: <span style="color:green; font-weight:bold;">${escapeHtml(o.status)}</span> | السيارة المعينة: <strong>${escapeHtml(o.assignedVehicle || 'غير محدد')}</strong>
-                    </div>
-                    <div>
-                        <button onclick="previewInvoice('${safeId}')" style="background:#173627; color:#fff; border:none; padding:5px 10px; border-radius:5px; cursor:pointer;"><i class="fa-solid fa-file-invoice"></i> معاينة وتنزيل الفاتورة</button>
-                        <button onclick="deleteOrderAdmin('${safeId}')" style="background:#dc2626; color:#fff; border:none; padding:5px 10px; border-radius:5px; cursor:pointer; margin-right:4px;"><i class="fa-solid fa-trash"></i> حذف الفاتورة</button>
-                    </div>
-                </div>
-                <div style="margin-top:10px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
-                    <select id="assignVeh_${safeId}" style="padding:5px; border-radius:5px; border:1px solid #ccc;">${vehicleOptions}</select>
-                    <button onclick="assignVehicleToOrder('${safeId}')" style="background:#173627; color:#fff; border:none; padding:5px 10px; border-radius:4px; cursor:pointer;">تعيين السيارة للشحنة</button>
-                    <button onclick="updateOrderStatus('${safeId}', 'تم التسليم بنجاح')" style="background:green; color:#fff; border:none; padding:5px 10px; border-radius:4px; cursor:pointer;">تم التسليم</button>
-                </div>
-            </div>`;
-    });
 }
 
 window.deleteOrderAdmin = async function(id) {
+    if (!isAdminRole(currentUserRole)) {
+        alert('حذف الفواتير متاح للمدير العام فقط.');
+        return;
+    }
     if (confirm('هل أنت متأكد من حذف هذه الفاتورة نهائياً؟')) {
-        await deleteDoc(doc(db, "orders", id));
-        delete ordersCache[id];
-        alert('تم حذف الفاتورة بنجاح');
-        loadAllOrders();
+        try {
+            await deleteDoc(doc(db, "orders", id));
+            delete ordersCache[id];
+            alert('تم حذف الفاتورة بنجاح');
+            loadAllOrders();
+        } catch (err) {
+            alert('خطأ أثناء الحذف: ' + err.message);
+        }
     }
 };
 
 window.assignVehicleToOrder = async function(orderId) {
-    const veh = document.getElementById(`assignVeh_${orderId}`).value;
+    if (!isStaffRole(currentUserRole)) return;
+    const order = ordersCache[orderId];
+    if (order && String(order.status || '').includes('تم التسليم')) {
+        alert('تم تسليم هذا الطلب بالفعل ولا يمكن إعادة تعيين سيارة له.');
+        return;
+    }
+    if (order && (order.paymentStatus === 'pending_verification' || order.paymentStatus === 'rejected')) {
+        alert('يجب اعتماد إثبات الدفع أولاً قبل إسناد السيارة.');
+        return;
+    }
+    const veh = document.getElementById(`assignVeh_${orderId}`)?.value;
     if (!veh) {
         alert('الرجاء اختيار السيارة أولاً');
         return;
@@ -1835,6 +1947,12 @@ window.assignVehicleToOrder = async function(orderId) {
 };
 
 window.updateOrderStatus = async function(orderId, newStatus) {
+    if (!isStaffRole(currentUserRole)) return;
+    const order = ordersCache[orderId];
+    if (order && String(newStatus || '').includes('تم التسليم') && (order.paymentStatus === 'pending_verification' || order.paymentStatus === 'rejected')) {
+        alert('يجب اعتماد إثبات الدفع أولاً قبل تأكيد التسليم.');
+        return;
+    }
     try {
         await updateDoc(doc(db, "orders", orderId), { status: newStatus });
         alert('تم تحديث حالة الطلب');
@@ -1922,10 +2040,10 @@ function renderAdminUsersList() {
     list.innerHTML = filtered.map(u => {
         const email = u.email;
         const safeEmail = escapeHtml(email);
-        const encodedEmail = encodeURIComponent(email);
+        const encodedEmail = jsSafeUri(email);
         const userRole = u.role || u.rol || u.col || 'customer';
         const selectId = getUserRoleSelectId(email);
-        const isProtectedAccount = email === 'haretg@gmail.com' || (currentUser && email === currentUser.email);
+        const isProtectedAccount = isSuperAdminEmail(email) || (currentUser && email.toLowerCase() === (currentUser.email || '').toLowerCase());
 
         const deleteBtnHtml = isProtectedAccount
             ? `<span style="background:#f1f5f9; color:#64748b; padding:6px 10px; border-radius:6px; font-size:0.78rem; font-weight:700;" title="حساب محمي"><i class="fa-solid fa-shield-halved"></i> محمي</span>`
@@ -1983,11 +2101,18 @@ window.changeUserRole = async function(email) {
     const selectEl = document.getElementById(selectId);
     if (!selectEl) return;
     const newRole = selectEl.value;
+    if ((isSuperAdminEmail(email) || (currentUser && email.toLowerCase() === (currentUser.email || '').toLowerCase())) && newRole !== 'admin') {
+        alert('لا يمكنك تخفيض رتبة المدير العام الرئيسي أو حسابك الشخصي.');
+        return;
+    }
+    if (!confirm(`هل تؤكد تغيير رتبة الحساب (${email}) إلى (${getUserRoleArabicLabel(newRole)})؟`)) return;
     try {
         await updateDoc(doc(db, "users", email), { 
             role: newRole,
             rol: newRole,
-            col: newRole 
+            col: newRole,
+            updatedBy: currentUser?.email || 'admin',
+            updatedAt: new Date().toISOString()
         });
         const cachedUser = adminUsersCache.find(u => u.email === email);
         if (cachedUser) {
@@ -2007,7 +2132,7 @@ window.deleteUserAccount = async function(email) {
         alert('عذراً، حذف الحسابات مخصص للمدير العام (Admin) فقط.');
         return;
     }
-    if (email === 'haretg@gmail.com' || (currentUser && email === currentUser.email)) {
+    if (isSuperAdminEmail(email) || (currentUser && email.toLowerCase() === (currentUser.email || '').toLowerCase())) {
         alert('لا يمكن حذف حساب المدير الرئيسي أو حسابك الحالي!');
         return;
     }
@@ -2028,6 +2153,7 @@ window.deleteUserAccount = async function(email) {
 
 sendNotificationForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (!isStaffRole(currentUserRole)) return;
     const form = e.currentTarget;
     const submitBtn = form.querySelector('button[type="submit"]');
     if (submitBtn?.disabled) return;
@@ -2037,7 +2163,14 @@ sendNotificationForm?.addEventListener('submit', async (e) => {
 
     if (submitBtn) submitBtn.disabled = true;
     try {
-        await addDoc(collection(db, "notifications"), { title, body, date: new Date().toLocaleString('ar-EG'), read: false });
+        await addDoc(collection(db, "notifications"), {
+            title,
+            body,
+            date: new Date().toLocaleString('ar-EG'),
+            createdAt: new Date().toISOString(),
+            sentBy: currentUser?.email || 'admin',
+            read: false
+        });
         alert('تم إرسال الإشعار بنجاح!');
         form.reset();
     } catch (err) {
@@ -2057,8 +2190,9 @@ async function initAdminMap() {
         return;
     }
 
-    const streetLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { 
+    const streetLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { 
         maxZoom: 19,
+        attribution: '&copy; OpenStreetMap contributors',
         keepBuffer: 3,
         updateWhenIdle: true
     });

@@ -1,0 +1,187 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email != null;
+    }
+
+    function emailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && (
+        emailLower() == 'haretg@gmail.com' ||
+        emailLower() == 'karamegy@gmail.com'
+      );
+    }
+
+    function userDocRole() {
+      let exact = /databases/$(database)/documents/users/$(request.auth.token.email);
+      let lower = /databases/$(database)/documents/users/$(emailLower());
+      return exists(exact)
+        ? get(exact).data.role
+        : (exists(lower) ? get(lower).data.role : 'customer');
+    }
+
+    function isAdmin() {
+      return isSuperAdmin() || (isSignedIn() && userDocRole() == 'admin');
+    }
+
+    function isManagerOrAccountant() {
+      return isAdmin() || (isSignedIn() && userDocRole() in ['assistant_manager', 'accountant']);
+    }
+
+    function isStaff() {
+      return isManagerOrAccountant() || (isSignedIn() && userDocRole() == 'employee');
+    }
+
+    function isDriver() {
+      return isAdmin() || (isSignedIn() && userDocRole() in ['driver', 'assistant_manager']);
+    }
+
+    // 1. Public Storefront Catalog & Market Data (read-only for public, write for staff)
+    match /products/{id} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
+    match /categories/{id} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
+    match /market_prices/{id} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
+    match /quality_certs/{id} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
+    match /export_specs/{id} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
+    match /export_docs/{id} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
+    match /coupons/{id} {
+      allow read: if isSignedIn();
+      allow write: if isManagerOrAccountant();
+    }
+
+    // 2. App Settings (public read for payment accounts & export config; ONLY admin/manager can modify)
+    match /app_settings/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // 3. Users (owner can read & update own profile WITHOUT escalating role/creditLimit)
+    match /users/{userId} {
+      allow read: if isStaff() || (isSignedIn() && (userId == request.auth.token.email || userId.lower() == emailLower()));
+      allow create: if isSignedIn()
+        && (userId == request.auth.token.email || userId.lower() == emailLower())
+        && (!('role' in request.resource.data) || request.resource.data.role == 'customer')
+        && (!('rol' in request.resource.data) || request.resource.data.rol == 'customer')
+        && (!('col' in request.resource.data) || request.resource.data.col == 'customer')
+        && !('creditLimit' in request.resource.data);
+      allow update: if isAdmin() || (
+        isSignedIn()
+        && (userId == request.auth.token.email || userId.lower() == emailLower())
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'rol', 'col', 'creditLimit'])
+      );
+      allow delete: if isAdmin();
+    }
+
+    // 4. Orders (owner reads own orders; customer can create own order or rate delivered order; drivers update assigned POD/COD)
+    match /orders/{orderId} {
+      allow read: if isStaff()
+        || (isSignedIn() && resource.data.userEmail != null && resource.data.userEmail.lower() == emailLower())
+        || (isDriver() && resource.data.assignedDriver != null && resource.data.assignedDriver.lower() == emailLower());
+      allow create: if isSignedIn()
+        && request.resource.data.userEmail != null
+        && request.resource.data.userEmail.lower() == emailLower();
+      allow update: if isStaff()
+        || (isDriver() && resource.data.assignedDriver != null && resource.data.assignedDriver.lower() == emailLower())
+        || (isSignedIn()
+            && resource.data.userEmail != null
+            && resource.data.userEmail.lower() == emailLower()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['customerRating']));
+      allow delete: if isAdmin();
+    }
+
+    // 5. Payment Transfers (STRICTLY staff or transfer owner — never public!)
+    match /payment_transfers/{trId} {
+      allow read: if isStaff()
+        || (isSignedIn() && resource.data.userEmail != null && resource.data.userEmail.lower() == emailLower());
+      allow create: if isSignedIn()
+        && request.resource.data.userEmail != null
+        && request.resource.data.userEmail.lower() == emailLower()
+        && request.resource.data.status == 'pending';
+      allow update: if isManagerOrAccountant();
+      allow delete: if isAdmin();
+    }
+
+    // 6. Credit Payments Ledger (owner reads own payments; only admin/accountant writes)
+    match /credit_payments/{payId} {
+      allow read: if isStaff()
+        || (isSignedIn() && resource.data.clientEmail != null && resource.data.clientEmail.lower() == emailLower());
+      allow create, update: if isManagerOrAccountant();
+      allow delete: if isAdmin();
+    }
+
+    // 7. Support Chat & Threads (owner or staff)
+    match /chats/{msgId} {
+      allow read: if isStaff()
+        || (isSignedIn() && resource.data.userEmail != null && resource.data.userEmail.lower() == emailLower());
+      allow create: if isStaff()
+        || (isSignedIn() && request.resource.data.userEmail != null && request.resource.data.userEmail.lower() == emailLower());
+      allow update, delete: if isAdmin();
+    }
+    match /chat_threads/{threadId} {
+      allow read: if isStaff()
+        || (isSignedIn() && (threadId == request.auth.token.email || threadId.lower() == emailLower()));
+      allow create, update: if isStaff()
+        || (isSignedIn() && (threadId == request.auth.token.email || threadId.lower() == emailLower()));
+      allow delete: if isAdmin();
+    }
+
+    // 8. Export RFQs, Samples, Ratings, Price Alerts, Vehicles, Weighbridge, Notifications, Deletion Requests
+    match /rfq_orders/{id} {
+      allow read: if isStaff()
+        || (isSignedIn() && resource.data.userEmail != null && resource.data.userEmail.lower() == emailLower());
+      allow create: if true;
+      allow update, delete: if isStaff();
+    }
+    match /order_ratings/{id} {
+      allow read: if isStaff()
+        || (isSignedIn() && resource.data.userEmail != null && resource.data.userEmail.lower() == emailLower());
+      allow create: if isSignedIn();
+      allow update, delete: if isAdmin();
+    }
+    match /price_alerts/{id} {
+      allow read, create, delete: if isStaff()
+        || (isSignedIn() && (resource == null || resource.data.userEmail.lower() == emailLower()));
+    }
+    match /vehicles/{id} {
+      allow read: if isDriver() || isStaff();
+      allow update: if isDriver() || isStaff();
+      allow create, delete: if isManagerOrAccountant();
+    }
+    match /weighbridge_tickets/{id} {
+      allow read: if isDriver() || isStaff();
+      allow create: if isDriver() || isStaff();
+      allow update, delete: if isAdmin();
+    }
+    match /notifications/{id} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
+    match /account_deletion_requests/{id} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.userEmail.lower() == emailLower());
+      allow create: if isSignedIn() && request.resource.data.userEmail.lower() == emailLower();
+      allow update, delete: if isAdmin();
+    }
+  }
+}
