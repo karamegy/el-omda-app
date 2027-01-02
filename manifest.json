@@ -6,8 +6,8 @@
   "start_url": "/el-omda-app/?v=2",
   "scope": "/el-omda-app/",
   "display": "standalone",
-  "background_color": "#173627",
-  "theme_color": "#173627",
+  "background_color": "#070709",
+  "theme_color": "#070709",
   "orientation": "portrait",
   "icons": [
     {

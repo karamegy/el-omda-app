@@ -13,7 +13,7 @@
 
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Cairo:wght@400;600;700;900&display=swap" rel="stylesheet">
     
     <!-- ملفات Leaflet الأساسية ومكتبة التدوير (CSS) -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -23,7 +23,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" defer></script>
 
     <link rel="manifest" href="manifest.json">
-    <meta name="theme-color" content="#173627">
+    <meta name="theme-color" content="#070709">
 </head>
 <body>
 
@@ -158,11 +158,73 @@
         
         <!-- قسم الرئيسية والمنتجات -->
         <section id="productsSection" class="app-section active">
-            <div class="hero-banner">
-                <div class="hero-content">
-                    <h2 data-i18n="hero_title">اجعل مشروعك الحيواني في صدارة الإنتاج</h2>
-                    <p data-i18n="hero_desc">أجود أنواع الأعلاف والحبوب المعتمدة لتوفير أقصى تغذية وأعلى أرباح.</p>
+            <div class="hero-banner obsidian-hero">
+                <div class="obsidian-hero-top">
+                    <div class="hero-content">
+                        <span class="obsidian-eyebrow">محطة التوريد والتصدير الرئيسية • العمدة</span>
+                        <h2 data-i18n="hero_title">اجعل مشروعك الحيواني في صدارة الإنتاج</h2>
+                        <p data-i18n="hero_desc">أجود أنواع الأعلاف والحبوب المعتمدة لتوفير أقصى تغذية وأعلى أرباح.</p>
+                    </div>
+                    <span class="obsidian-protein-pill"><span class="live-dot-pulse"></span> تصدير حي B2B</span>
                 </div>
+
+                <div class="obsidian-hero-stage">
+                    <img src="export-container.jpg" alt="حاويات العمدة للأعلاف والتصدير" class="obsidian-container-img" loading="eager" decoding="async">
+                </div>
+
+                <div class="obsidian-metrics-bar">
+                    <div class="obsidian-metric">
+                        <span class="metric-label">جودة معتمدة</span>
+                        <strong class="metric-value gold">+19% بروتين</strong>
+                    </div>
+                    <div class="obsidian-metric">
+                        <span class="metric-label">التوريد الدولي</span>
+                        <strong class="metric-value emerald">FOB / CIF</strong>
+                    </div>
+                    <div class="obsidian-metric">
+                        <span class="metric-label">التسليم المحلي</span>
+                        <strong class="metric-value">جملة وقطاعي</strong>
+                    </div>
+                </div>
+            </div>
+
+            <!-- شبكة Bento الفاخرة للتنقل الصناعي السريع -->
+            <div class="obsidian-bento-grid">
+                <button type="button" class="obsidian-bento-card bento-gold" onclick="switchSection('categoriesSection')">
+                    <div class="bento-top">
+                        <span class="bento-icon-well well-gold"><i class="fa-solid fa-wheat-awn"></i></span>
+                        <span class="bento-tag gold">الأقسام</span>
+                    </div>
+                    <strong>بيع محلي وجملة</strong>
+                    <span>عقود الأعلاف والحبوب والمزارع</span>
+                </button>
+
+                <button type="button" class="obsidian-bento-card bento-emerald" onclick="switchSection('marketPricesSection')">
+                    <div class="bento-top">
+                        <span class="bento-icon-well well-emerald"><i class="fa-solid fa-chart-line"></i></span>
+                        <span class="bento-tag emerald">● مباشر</span>
+                    </div>
+                    <strong>أسعار اليوم والبورصة</strong>
+                    <span>مؤشر الخامات والذرة والصويا</span>
+                </button>
+
+                <button type="button" class="obsidian-bento-card bento-emerald" onclick="switchSection('feedCalculatorSection')">
+                    <div class="bento-top">
+                        <span class="bento-icon-well well-emerald"><i class="fa-solid fa-scale-balanced"></i></span>
+                        <span class="bento-tag emerald">ذكي</span>
+                    </div>
+                    <strong>حاسبة الأعلاف والطن</strong>
+                    <span>حساب الاستهلاك والتكلفة الفوري</span>
+                </button>
+
+                <button type="button" class="obsidian-bento-card bento-gold" onclick="switchSection('qualitySpecsSection')">
+                    <div class="bento-top">
+                        <span class="bento-icon-well well-gold"><i class="fa-solid fa-shield-halved"></i></span>
+                        <span class="bento-tag gold">معتمد</span>
+                    </div>
+                    <strong>الشهادات والعينات</strong>
+                    <span>التحاليل المعملية وفحص الجودة</span>
+                </button>
             </div>
 
             <div id="dynamicBannerCarousel" class="dynamic-carousel-card" style="min-height: 90px; overflow: hidden;">

@@ -95,16 +95,53 @@ public class QualityFragment extends Fragment {
         if (!isAdded() || root == null) return;
         captureDrafts();
         root.removeAllViews();
-        LinearLayout hero = UiKit.heroCard(requireContext());
-        hero.addView(UiKit.heading(requireContext(), I18n.t("شهادات الجودة والتحاليل المعملية", "Quality Certificates & Lab Analysis")));
-        hero.addView(UiKit.subtext(requireContext(), I18n.t("مواصفات معتمدة ونسب البروتين والطاقة والسموم، مع طلب عينة فحص B2B والمزارع", "Certified specs, protein & energy ratios, with lab sample requests")));
+        android.content.Context ctx = requireContext();
+
+        // Obsidian Harvest Compliance & Export Readiness Hero (inspired by Stitch Screen 2)
+        LinearLayout hero = UiKit.heroCard(ctx);
+        LinearLayout heroTop = UiKit.row(ctx);
+        android.widget.TextView tvEyebrow = new android.widget.TextView(ctx);
+        tvEyebrow.setText(I18n.t("الامتثال والتخليص والجودة المعملية", "Compliance & Lab Quality"));
+        tvEyebrow.setTextColor(androidx.core.content.ContextCompat.getColor(ctx, R.color.royal_gold));
+        tvEyebrow.setTextSize(12f);
+        tvEyebrow.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        tvEyebrow.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        heroTop.addView(tvEyebrow);
+        heroTop.addView(UiKit.badge(ctx, I18n.t("● اعتماد نشط", "● VERIFIED"), 0xFF072319, 0xFF4EDEA3));
+        hero.addView(heroTop);
+
+        android.widget.TextView tvReady = new android.widget.TextView(ctx);
+        tvReady.setText(I18n.t("جاهزية التصدير والجودة 100%", "100% Export & Quality Readiness"));
+        tvReady.setTextColor(androidx.core.content.ContextCompat.getColor(ctx, R.color.text_primary));
+        tvReady.setTextSize(20f);
+        tvReady.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        tvReady.setPadding(0, UiKit.dp(ctx, 6), 0, UiKit.dp(ctx, 4));
+        hero.addView(tvReady);
+        hero.addView(UiKit.subtext(ctx, I18n.t("شهادات معملية موثقة لنسب البروتين والطاقة والسموم الفطرية مع طلب عينات فحص B2B والمزارع", "Certified protein, energy & aflatoxin lab specs with farm & B2B trial samples")));
+
+        LinearLayout metrics = new LinearLayout(ctx);
+        metrics.setOrientation(LinearLayout.HORIZONTAL);
+        metrics.setBackgroundResource(R.drawable.bg_input_dark);
+        int mp = UiKit.dp(ctx, 10);
+        metrics.setPadding(mp, mp, mp, mp);
+        metrics.addView(UiKit.metricCell(ctx, I18n.t("الشهادات المعتمدة", "Certificates"), String.valueOf(certs.size()), 0xFFE2C195));
+        metrics.addView(UiKit.metricCell(ctx, I18n.t("نقاء السموم", "Aflatoxin Free"), "ISO / Lab", 0xFF4EDEA3));
+        metrics.addView(UiKit.metricCell(ctx, I18n.t("عينات الفحص", "Lab Samples"), I18n.t("متاحة", "Ready"), 0xFFF4F1EA));
+        hero.addView(metrics);
         root.addView(hero);
 
+        int idx = 0;
         for (Models.QualityCert c : certs) {
-            LinearLayout card = UiKit.card(requireContext());
-            card.addView(UiKit.badge(requireContext(), c.certNo + " • " + I18n.t("معتمد معملياً", "Lab Certified"), 0xFF173627, 0xFFD4AF37));
+            boolean isEmerald = (idx++ % 2 == 0);
+            LinearLayout card = UiKit.bentoCard(ctx, isEmerald);
+            LinearLayout top = UiKit.row(ctx);
             String title = I18n.isEn() && c.titleEn != null && !c.titleEn.isEmpty() ? c.titleEn : c.title;
-            card.addView(UiKit.label(requireContext(), title));
+            android.widget.TextView tvTitle = UiKit.label(ctx, title);
+            tvTitle.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            top.addView(tvTitle);
+            top.addView(UiKit.badge(ctx, I18n.t("معتمد", "Certified"), isEmerald ? 0xFF072319 : 0xFF1E1810, isEmerald ? 0xFF4EDEA3 : 0xFFE2C195));
+            card.addView(top);
+            card.addView(UiKit.subtext(ctx, c.certNo));
             String specs = I18n.t("البروتين: ", "Protein: ") + c.protein
                     + " | " + I18n.t("الرطوبة: ", "Moisture: ") + c.moisture
                     + "\n" + I18n.t("الطاقة: ", "Energy: ") + c.energy
@@ -112,9 +149,9 @@ public class QualityFragment extends Fragment {
             if (!c.fiber.isEmpty()) specs += "\nالألياف: " + c.fiber;
             if (!c.ash.isEmpty()) specs += " | الرماد: " + c.ash;
             if (!c.fat.isEmpty()) specs += " | الدهون: " + c.fat;
-            card.addView(UiKit.subtext(requireContext(), specs));
+            card.addView(UiKit.subtext(ctx, specs));
 
-            Button btnReq = UiKit.emeraldButton(requireContext(), I18n.t("طلب عينة فحص لهذا المنتج", "Request Sample"));
+            Button btnReq = UiKit.emeraldButton(ctx, I18n.t("طلب عينة فحص لهذا المنتج", "Request Sample"));
             btnReq.setOnClickListener(x -> {
                 prefillProd = title;
                 if (etSampleProd != null) {
@@ -127,7 +164,7 @@ public class QualityFragment extends Fragment {
         }
 
         // Inspection Sample Form
-        LinearLayout formCard = UiKit.card(requireContext());
+        LinearLayout formCard = UiKit.bentoCard(ctx, false);
         formCard.addView(UiKit.heading(requireContext(), I18n.t("طلب عينة فحص معملي / تجريبية (B2B & مزارع)", "Request Lab / Trial Sample")));
         etSampleProd = UiKit.textInput(requireContext(), I18n.t("المنتج المطلوب فحص عينته", "Product Name"));
         etSampleProd.setText(prefillProd);

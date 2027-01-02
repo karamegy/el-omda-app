@@ -127,11 +127,43 @@ public class UiKit {
             int cGoldText = ContextCompat.getColor(ctx, R.color.royal_gold_text);
             int cBrightGold = ContextCompat.getColor(ctx, R.color.royal_gold_bright);
             int cur = tv.getCurrentTextColor();
-            if (cur == cPrimary) tv.setTextColor(Color.WHITE);
-            else if (cur == cSecondary) tv.setTextColor(Color.parseColor("#E6F0EB"));
-            else if (cur == cMuted) tv.setTextColor(Color.parseColor("#C8DDD1"));
+            if (cur == cPrimary) tv.setTextColor(Color.parseColor("#F4F1EA"));
+            else if (cur == cSecondary) tv.setTextColor(Color.parseColor("#A39E95"));
+            else if (cur == cMuted) tv.setTextColor(Color.parseColor("#8A857C"));
             else if (cur == cGold || cur == cGoldText) tv.setTextColor(cBrightGold);
         }
+    }
+
+    public static LinearLayout bentoCard(Context ctx, boolean emeraldAccent) {
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundResource(emeraldAccent ? R.drawable.bg_bento_emerald : R.drawable.bg_bento_gold);
+        int p = dp(ctx, 14);
+        box.setPadding(p, p, p, p);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(ctx, 12);
+        box.setLayoutParams(lp);
+        return box;
+    }
+
+    public static LinearLayout metricCell(Context ctx, String labelText, String valueText, int valueColorHex) {
+        LinearLayout col = new LinearLayout(ctx);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER);
+        col.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView tvL = new TextView(ctx);
+        tvL.setText(labelText);
+        tvL.setTextColor(ContextCompat.getColor(ctx, R.color.text_muted));
+        tvL.setTextSize(10.5f);
+        TextView tvV = new TextView(ctx);
+        tvV.setText(valueText);
+        tvV.setTextColor(valueColorHex);
+        tvV.setTextSize(14.5f);
+        tvV.setTypeface(Typeface.DEFAULT_BOLD);
+        col.addView(tvL);
+        col.addView(tvV);
+        return col;
     }
 
     public static TextView heading(Context ctx, String text) {
@@ -181,9 +213,9 @@ public class UiKit {
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(bgColorHex);
-        gd.setCornerRadius(dp(ctx, 8));
+        gd.setCornerRadius(dp(ctx, 18));
         tv.setBackground(gd);
-        tv.setPadding(dp(ctx, 8), dp(ctx, 3), dp(ctx, 8), dp(ctx, 3));
+        tv.setPadding(dp(ctx, 10), dp(ctx, 4), dp(ctx, 10), dp(ctx, 4));
         return tv;
     }
 
@@ -216,10 +248,33 @@ public class UiKit {
     public static Spinner spinner(Context ctx, String[] items) {
         Spinner sp = new Spinner(ctx, Spinner.MODE_DIALOG);
         sp.setBackgroundResource(R.drawable.bg_input_dark);
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(ctx, android.R.layout.simple_spinner_item, items);
+        final int textPrimary = ContextCompat.getColor(ctx, R.color.text_primary);
+        final int surfaceBg = ContextCompat.getColor(ctx, R.color.black_room_card);
+        ArrayAdapter<String> adapter = new ArrayAdapter<String>(ctx, android.R.layout.simple_spinner_item, items) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                View v = super.getView(position, convertView, parent);
+                if (v instanceof TextView) {
+                    ((TextView) v).setTextColor(textPrimary);
+                    ((TextView) v).setTextSize(13.5f);
+                }
+                return v;
+            }
+            @Override
+            public View getDropDownView(int position, View convertView, ViewGroup parent) {
+                View v = super.getDropDownView(position, convertView, parent);
+                if (v instanceof TextView) {
+                    ((TextView) v).setTextColor(textPrimary);
+                    v.setBackgroundColor(surfaceBg);
+                    int pad = dp(ctx, 14);
+                    v.setPadding(pad, pad, pad, pad);
+                }
+                return v;
+            }
+        };
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         sp.setAdapter(adapter);
-        sp.setPadding(dp(ctx, 8), dp(ctx, 6), dp(ctx, 8), dp(ctx, 6));
+        sp.setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, 44));
         lp.bottomMargin = dp(ctx, 8);
@@ -233,7 +288,7 @@ public class UiKit {
         btn.setAllCaps(false);
         btn.setBackgroundTintList(null);
         btn.setBackgroundResource(R.drawable.bg_gold_gradient_btn);
-        btn.setTextColor(Color.BLACK);
+        btn.setTextColor(ContextCompat.getColor(ctx, R.color.on_gold));
         btn.setTextSize(13.5f);
         btn.setTypeface(Typeface.DEFAULT_BOLD);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -249,7 +304,7 @@ public class UiKit {
         btn.setAllCaps(false);
         btn.setBackgroundTintList(null);
         btn.setBackgroundResource(R.drawable.bg_badge_emerald);
-        btn.setTextColor(ContextCompat.getColor(ctx, R.color.royal_gold_bright));
+        btn.setTextColor(ContextCompat.getColor(ctx, R.color.royal_emerald_light));
         btn.setTextSize(13f);
         btn.setTypeface(Typeface.DEFAULT_BOLD);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -265,7 +320,7 @@ public class UiKit {
         btn.setAllCaps(false);
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(bgHex);
-        gd.setCornerRadius(dp(ctx, 10));
+        gd.setCornerRadius(dp(ctx, 12));
         btn.setBackgroundTintList(null);
         btn.setBackground(gd);
         btn.setTextColor(textHex);

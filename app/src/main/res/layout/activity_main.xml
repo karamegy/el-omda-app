@@ -13,7 +13,7 @@
         android:orientation="vertical"
         android:background="@color/black_room_bg">
 
-        <!-- Royal Emerald & Gold Curved Header -->
+        <!-- Obsidian Harvest Glass Header -->
         <LinearLayout
             android:id="@+id/royalHeaderContainer"
             android:layout_width="match_parent"
@@ -23,12 +23,11 @@
             android:paddingStart="14dp"
             android:paddingTop="10dp"
             android:paddingEnd="14dp"
-            android:paddingBottom="14dp"
-            android:elevation="8dp">
+            android:paddingBottom="14dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="44dp"
+                android:layout_height="46dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
@@ -44,15 +43,35 @@
                         android:layout_height="40dp"
                         android:background="@drawable/bg_emblem_ring"
                         android:contentDescription="Menu"
-                        android:padding="8dp"
-                        android:src="@drawable/ic_menu" />
+                        android:padding="9dp"
+                        android:src="@drawable/ic_menu"
+                        app:tint="@color/royal_gold_bright" />
 
-                    <View
-                        android:id="@+id/networkStatusDot"
-                        android:layout_width="10dp"
-                        android:layout_height="10dp"
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="30dp"
                         android:layout_marginStart="6dp"
-                        android:background="@drawable/bg_status_dot_online" />
+                        android:background="@drawable/bg_live_pill"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingStart="8dp"
+                        android:paddingEnd="9dp">
+
+                        <View
+                            android:id="@+id/networkStatusDot"
+                            android:layout_width="8dp"
+                            android:layout_height="8dp"
+                            android:background="@drawable/bg_status_dot_online" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="5dp"
+                            android:text="مباشر"
+                            android:textColor="@color/royal_emerald_light"
+                            android:textSize="10sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
 
                 <LinearLayout
@@ -62,25 +81,32 @@
                     android:layout_weight="1"
                     android:gravity="center"
                     android:orientation="horizontal"
-                    android:paddingStart="6dp"
-                    android:paddingEnd="6dp">
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp">
 
-                    <ImageView
-                        android:layout_width="20dp"
-                        android:layout_height="20dp"
-                        android:contentDescription="@string/brand_title"
-                        android:src="@drawable/ic_wheat" />
+                    <FrameLayout
+                        android:layout_width="28dp"
+                        android:layout_height="28dp"
+                        android:background="@drawable/bg_icon_well_gold">
+                        <ImageView
+                            android:layout_width="16dp"
+                            android:layout_height="16dp"
+                            android:layout_gravity="center"
+                            android:contentDescription="@string/brand_title"
+                            android:src="@drawable/ic_wheat"
+                            app:tint="@color/royal_gold_bright" />
+                    </FrameLayout>
 
                     <TextView
                         android:id="@+id/tvHeaderBrand"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
+                        android:layout_marginStart="7dp"
                         android:ellipsize="end"
                         android:maxLines="1"
                         android:text="الإخلاص • العمدة"
-                        android:textColor="@color/royal_gold_bright"
-                        android:textSize="16sp"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
@@ -94,13 +120,13 @@
                         android:id="@+id/btnLangToggle"
                         android:layout_width="wrap_content"
                         android:layout_height="34dp"
-                        android:background="@drawable/bg_chip_active"
+                        android:background="@drawable/bg_gold_pill"
                         android:gravity="center"
                         android:paddingStart="10dp"
                         android:paddingEnd="10dp"
                         android:text="EN"
                         android:textColor="@color/royal_gold_bright"
-                        android:textSize="12sp"
+                        android:textSize="11sp"
                         android:textStyle="bold" />
 
                     <FrameLayout
@@ -111,11 +137,12 @@
                         android:background="@drawable/bg_emblem_ring">
 
                         <ImageView
-                            android:layout_width="20dp"
-                            android:layout_height="20dp"
+                            android:layout_width="19dp"
+                            android:layout_height="19dp"
                             android:layout_gravity="center"
                             android:contentDescription="Notifications"
-                            android:src="@drawable/ic_bell" />
+                            android:src="@drawable/ic_bell"
+                            app:tint="@color/royal_gold_bright" />
 
                         <TextView
                             android:id="@+id/tvNotifBadge"
@@ -125,10 +152,10 @@
                             android:paddingStart="4dp"
                             android:paddingEnd="4dp"
                             android:layout_gravity="top|end"
-                            android:background="@drawable/bg_badge_red"
+                            android:background="@drawable/bg_badge_gold"
                             android:gravity="center"
                             android:text="0"
-                            android:textColor="@color/white"
+                            android:textColor="@color/on_gold"
                             android:textSize="9sp"
                             android:textStyle="bold"
                             android:visibility="gone" />
@@ -136,23 +163,24 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- Global Search Pill -->
+            <!-- Obsidian Global Search Pill -->
             <LinearLayout
                 android:id="@+id/headerSearchBar"
                 android:layout_width="match_parent"
-                android:layout_height="40dp"
+                android:layout_height="42dp"
                 android:layout_marginTop="10dp"
                 android:background="@drawable/bg_search_pill"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp">
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp">
 
                 <ImageView
-                    android:layout_width="18dp"
-                    android:layout_height="18dp"
+                    android:layout_width="17dp"
+                    android:layout_height="17dp"
                     android:contentDescription="Search"
-                    android:src="@drawable/ic_search" />
+                    android:src="@drawable/ic_search"
+                    app:tint="@color/royal_gold" />
 
                 <EditText
                     android:id="@+id/etGlobalSearch"
@@ -161,7 +189,7 @@
                     android:layout_marginStart="8dp"
                     android:layout_weight="1"
                     android:background="@android:color/transparent"
-                    android:hint="ابحث عن الأعلاف، الحبوب، المكملات..."
+                    android:hint="ابحث عن الأعلاف، البرسيم الحجازي، الحبوب..."
                     android:imeOptions="actionSearch"
                     android:inputType="text"
                     android:maxLines="1"
@@ -178,24 +206,28 @@
             android:layout_height="0dp"
             android:layout_weight="1" />
 
-        <!-- Luxury Bottom Bar with Elevated Floating Gold Cart Button -->
+        <!-- Floating Obsidian Pill Bottom Navigation + Champagne-Gold Cart Orb -->
         <FrameLayout
             android:id="@+id/bottomNavContainer"
-            android:background="@android:color/transparent"
+            android:background="@color/black_room_bg"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="10dp"
             android:clipChildren="false"
             android:clipToPadding="false">
 
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="62dp"
+                android:layout_height="60dp"
                 android:layout_gravity="bottom"
                 android:background="@drawable/bg_bottom_bar"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingStart="6dp"
-                android:paddingEnd="6dp">
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp">
 
                 <LinearLayout
                     android:id="@+id/navHome"
@@ -205,17 +237,19 @@
                     android:gravity="center"
                     android:orientation="vertical">
                     <ImageView
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
+                        android:layout_width="21dp"
+                        android:layout_height="21dp"
                         android:src="@drawable/ic_home"
+                        app:tint="@color/royal_gold_bright"
                         android:contentDescription="Home" />
                     <TextView
                         android:id="@+id/tvNavHome"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
                         android:text="الرئيسية"
                         android:textColor="@color/royal_gold_text"
-                        android:textSize="11sp"
+                        android:textSize="10.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
@@ -227,17 +261,19 @@
                     android:gravity="center"
                     android:orientation="vertical">
                     <ImageView
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
+                        android:layout_width="21dp"
+                        android:layout_height="21dp"
                         android:src="@drawable/ic_category"
+                        app:tint="@color/text_secondary"
                         android:contentDescription="Categories" />
                     <TextView
                         android:id="@+id/tvNavCategories"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
                         android:text="الأقسام"
                         android:textColor="@color/text_secondary"
-                        android:textSize="11sp" />
+                        android:textSize="10.5sp" />
                 </LinearLayout>
 
                 <!-- Center Spacer for Floating Gold Cart -->
@@ -253,17 +289,19 @@
                     android:gravity="center"
                     android:orientation="vertical">
                     <ImageView
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
+                        android:layout_width="21dp"
+                        android:layout_height="21dp"
                         android:src="@drawable/ic_chart"
+                        app:tint="@color/text_secondary"
                         android:contentDescription="Market" />
                     <TextView
                         android:id="@+id/tvNavMarket"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
                         android:text="البورصة"
                         android:textColor="@color/text_secondary"
-                        android:textSize="11sp" />
+                        android:textSize="10.5sp" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -274,37 +312,39 @@
                     android:gravity="center"
                     android:orientation="vertical">
                     <ImageView
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
+                        android:layout_width="21dp"
+                        android:layout_height="21dp"
                         android:src="@drawable/ic_profile"
+                        app:tint="@color/text_secondary"
                         android:contentDescription="Profile" />
                     <TextView
                         android:id="@+id/tvNavProfile"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
                         android:text="حسابي"
                         android:textColor="@color/text_secondary"
-                        android:textSize="11sp" />
+                        android:textSize="10.5sp" />
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- Floating Gold Cart Button -->
+            <!-- Floating Champagne-Gold Cart Button -->
             <FrameLayout
                 android:id="@+id/btnFloatingCart"
-                android:layout_width="58dp"
-                android:layout_height="58dp"
+                android:layout_width="56dp"
+                android:layout_height="56dp"
                 android:layout_gravity="center_horizontal|top"
-                android:layout_marginBottom="16dp"
+                android:layout_marginBottom="14dp"
                 android:background="@drawable/bg_gold_circle"
-                android:elevation="10dp">
+                android:elevation="8dp">
 
                 <ImageView
-                    android:layout_width="26dp"
-                    android:layout_height="26dp"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
                     android:layout_gravity="center"
                     android:contentDescription="Cart"
                     android:src="@drawable/ic_cart"
-                    app:tint="@color/royal_emerald_dark" />
+                    app:tint="@color/on_gold" />
 
                 <TextView
                     android:id="@+id/tvCartBadge"
@@ -324,10 +364,10 @@
         </FrameLayout>
     </LinearLayout>
 
-    <!-- Luxury Slide-Out Drawer -->
+    <!-- Obsidian Harvest Slide-Out Drawer -->
     <LinearLayout
         android:id="@+id/sideDrawerPanel"
-        android:layout_width="290dp"
+        android:layout_width="292dp"
         android:layout_height="match_parent"
         android:layout_gravity="start"
         android:background="@color/black_room_surface"
@@ -337,7 +377,7 @@
             android:id="@+id/drawerHeaderContainer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="@color/royal_emerald_dark"
+            android:background="@color/black_room_card"
             android:orientation="vertical"
             android:padding="20dp">
 
@@ -347,16 +387,23 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
-                <ImageView
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:src="@drawable/ic_wheat"
-                    android:contentDescription="Logo" />
+                <FrameLayout
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:background="@drawable/bg_icon_well_gold">
+                    <ImageView
+                        android:layout_width="24dp"
+                        android:layout_height="24dp"
+                        android:layout_gravity="center"
+                        android:src="@drawable/ic_wheat"
+                        app:tint="@color/royal_gold_bright"
+                        android:contentDescription="Logo" />
+                </FrameLayout>
 
                 <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="10dp"
+                    android:layout_marginStart="12dp"
                     android:layout_weight="1"
                     android:orientation="vertical">
 
@@ -364,14 +411,15 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="مؤسسة الإخلاص • العمدة"
-                        android:textColor="@color/royal_gold"
-                        android:textSize="16sp"
+                        android:textColor="@color/royal_gold_bright"
+                        android:textSize="15.5sp"
                         android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/tvDrawerUserInfo"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
                         android:text="زائر • سجل دخولك للمزايا الكاملة"
                         android:textColor="@color/text_secondary"
                         android:textSize="11sp" />
@@ -379,11 +427,16 @@
             </LinearLayout>
         </LinearLayout>
 
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/royal_gold_dim" />
+
         <ScrollView
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
-            android:padding="10dp">
+            android:padding="12dp">
 
             <LinearLayout
                 android:id="@+id/drawerMenuItemsContainer"
@@ -396,10 +449,10 @@
             android:id="@+id/btnDrawerAuth"
             android:layout_width="match_parent"
             android:layout_height="48dp"
-            android:layout_margin="12dp"
+            android:layout_margin="14dp"
             android:background="@drawable/bg_gold_gradient_btn"
             android:text="تسجيل الدخول"
-            android:textColor="@color/black"
+            android:textColor="@color/on_gold"
             android:textSize="14sp"
             android:textStyle="bold" />
     </LinearLayout>

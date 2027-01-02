@@ -1799,7 +1799,7 @@ public class AdminFragment extends Fragment {
         tvTitle.setText("💬 محادثات العملاء");
         tvTitle.setTextSize(17);
         tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
-        tvTitle.setTextColor(android.graphics.Color.parseColor("#14422C"));
+        tvTitle.setTextColor(android.graphics.Color.parseColor("#E2C195"));
         LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         tvTitle.setLayoutParams(tp);
 
@@ -1807,9 +1807,9 @@ public class AdminFragment extends Fragment {
         btnRef.setText("تحديث ↻");
         btnRef.setTextSize(13);
         btnRef.setTypeface(null, android.graphics.Typeface.BOLD);
-        btnRef.setTextColor(android.graphics.Color.parseColor("#14422C"));
+        btnRef.setTextColor(android.graphics.Color.parseColor("#E2C195"));
         btnRef.setPadding(chatDp(ctx, 12), chatDp(ctx, 6), chatDp(ctx, 12), chatDp(ctx, 6));
-        btnRef.setBackground(chatBoxBg(ctx, android.graphics.Color.WHITE, android.graphics.Color.parseColor("#C99A2E"), 18, 1));
+        btnRef.setBackground(chatBoxBg(ctx, android.graphics.Color.parseColor("#1E1810"), android.graphics.Color.parseColor("#635139"), 18, 1));
         btnRef.setOnClickListener(v -> renderAdminChatInbox(container));
 
         header.addView(tvTitle);
@@ -1818,7 +1818,7 @@ public class AdminFragment extends Fragment {
 
         android.widget.TextView tvLoad = new android.widget.TextView(ctx);
         tvLoad.setText("جاري تحميل المحادثات...");
-        tvLoad.setTextColor(android.graphics.Color.parseColor("#74877D"));
+        tvLoad.setTextColor(android.graphics.Color.parseColor("#A39E95"));
         tvLoad.setPadding(chatDp(ctx, 8), chatDp(ctx, 12), chatDp(ctx, 8), chatDp(ctx, 12));
         container.addView(tvLoad);
 
@@ -1852,10 +1852,10 @@ public class AdminFragment extends Fragment {
                     rowCard.setPadding(chatDp(c2, 14), chatDp(c2, 12), chatDp(c2, 14), chatDp(c2, 12));
                     rowCard.setBackground(chatBoxBg(
                         c2,
-                        android.graphics.Color.WHITE,
-                        android.graphics.Color.parseColor(unread ? "#C99A2E" : "#D5E0D9"),
-                        14,
-                        unread ? 2 : 1
+                        android.graphics.Color.parseColor("#14151B"),
+                        android.graphics.Color.parseColor(unread ? "#C8A97E" : "#2B2927"),
+                        18,
+                        1
                     ));
                     LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -1870,7 +1870,7 @@ public class AdminFragment extends Fragment {
                     tvUser.setText(phone.isEmpty() ? email : (email + "\n\u200E" + phone + "\u200E"));
                     tvUser.setTextSize(14);
                     tvUser.setTypeface(null, android.graphics.Typeface.BOLD);
-                    tvUser.setTextColor(android.graphics.Color.parseColor("#122018"));
+                    tvUser.setTextColor(android.graphics.Color.parseColor("#F4F1EA"));
                     tvUser.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
                     topLine.addView(tvUser);
 
@@ -1879,15 +1879,15 @@ public class AdminFragment extends Fragment {
                         badge.setText("جديد");
                         badge.setTextSize(11);
                         badge.setTypeface(null, android.graphics.Typeface.BOLD);
-                        badge.setTextColor(android.graphics.Color.WHITE);
-                        badge.setPadding(chatDp(c2, 8), chatDp(c2, 3), chatDp(c2, 8), chatDp(c2, 3));
-                        badge.setBackground(chatBoxBg(c2, android.graphics.Color.parseColor("#16A34A"), 0, 12, 0));
+                        badge.setTextColor(android.graphics.Color.parseColor("#4EDEA3"));
+                        badge.setPadding(chatDp(c2, 10), chatDp(c2, 3), chatDp(c2, 10), chatDp(c2, 3));
+                        badge.setBackground(chatBoxBg(c2, android.graphics.Color.parseColor("#072319"), android.graphics.Color.parseColor("#0B4F38"), 14, 1));
                         topLine.addView(badge);
                     } else if (!dateLabel.isEmpty()) {
                         android.widget.TextView tvTime = new android.widget.TextView(c2);
                         tvTime.setText(dateLabel);
                         tvTime.setTextSize(11);
-                        tvTime.setTextColor(android.graphics.Color.parseColor("#74877D"));
+                        tvTime.setTextColor(android.graphics.Color.parseColor("#78736A"));
                         topLine.addView(tvTime);
                     }
                     rowCard.addView(topLine);
@@ -1898,7 +1898,7 @@ public class AdminFragment extends Fragment {
                     tvPreview.setTextSize(13);
                     tvPreview.setMaxLines(2);
                     tvPreview.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                    tvPreview.setTextColor(android.graphics.Color.parseColor("#4A5D53"));
+                    tvPreview.setTextColor(android.graphics.Color.parseColor("#A39E95"));
                     tvPreview.setPadding(0, chatDp(c2, 6), 0, chatDp(c2, 4));
                     rowCard.addView(tvPreview);
 
@@ -1906,7 +1906,7 @@ public class AdminFragment extends Fragment {
                     tvOpen.setText("فتح المحادثة والرد ←");
                     tvOpen.setTextSize(12);
                     tvOpen.setTypeface(null, android.graphics.Typeface.BOLD);
-                    tvOpen.setTextColor(android.graphics.Color.parseColor("#14422C"));
+                    tvOpen.setTextColor(android.graphics.Color.parseColor("#C8A97E"));
                     rowCard.addView(tvOpen);
 
                     rowCard.setOnClickListener(v -> openAdminChatThread(container, threadDocId, email, phone));
@@ -1931,12 +1931,12 @@ public class AdminFragment extends Fragment {
         readMap.put("unreadAdmin", false);
         FirebaseRepo.db().collection("chat_threads").document(resolvedThreadId).set(readMap, SetOptions.merge());
 
-        // Top Conversation Header (Royal Emerald)
+        // Top Conversation Header (Obsidian Harvest)
         LinearLayout topBar = new LinearLayout(ctx);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(android.view.Gravity.CENTER_VERTICAL);
         topBar.setPadding(chatDp(ctx, 12), chatDp(ctx, 10), chatDp(ctx, 12), chatDp(ctx, 10));
-        topBar.setBackground(chatBoxBg(ctx, android.graphics.Color.parseColor("#14422C"), android.graphics.Color.parseColor("#C99A2E"), 14, 1));
+        topBar.setBackground(chatBoxBg(ctx, android.graphics.Color.parseColor("#14151B"), android.graphics.Color.parseColor("#635139"), 16, 1));
         LinearLayout.LayoutParams topLp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         topLp.setMargins(0, 0, 0, chatDp(ctx, 10));
@@ -1946,16 +1946,16 @@ public class AdminFragment extends Fragment {
         btnBack.setText("→ رجوع");
         btnBack.setTextSize(13);
         btnBack.setTypeface(null, android.graphics.Typeface.BOLD);
-        btnBack.setTextColor(android.graphics.Color.parseColor("#F2D26B"));
+        btnBack.setTextColor(android.graphics.Color.parseColor("#E2C195"));
         btnBack.setPadding(chatDp(ctx, 10), chatDp(ctx, 6), chatDp(ctx, 10), chatDp(ctx, 6));
-        btnBack.setBackground(chatBoxBg(ctx, android.graphics.Color.parseColor("#0C291B"), android.graphics.Color.parseColor("#C99A2E"), 10, 1));
+        btnBack.setBackground(chatBoxBg(ctx, android.graphics.Color.parseColor("#1E1810"), android.graphics.Color.parseColor("#635139"), 12, 1));
         btnBack.setOnClickListener(v -> renderAdminChatInbox(container));
 
         android.widget.TextView tvPeer = new android.widget.TextView(ctx);
         tvPeer.setText(phone.isEmpty() ? email : (email + "\n\u200E" + phone + "\u200E"));
         tvPeer.setTextSize(13);
         tvPeer.setTypeface(null, android.graphics.Typeface.BOLD);
-        tvPeer.setTextColor(android.graphics.Color.WHITE);
+        tvPeer.setTextColor(android.graphics.Color.parseColor("#F4F1EA"));
         tvPeer.setPadding(chatDp(ctx, 10), 0, chatDp(ctx, 10), 0);
         tvPeer.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -1963,7 +1963,7 @@ public class AdminFragment extends Fragment {
         btnReload.setText("↻");
         btnReload.setTextSize(16);
         btnReload.setTypeface(null, android.graphics.Typeface.BOLD);
-        btnReload.setTextColor(android.graphics.Color.parseColor("#F2D26B"));
+        btnReload.setTextColor(android.graphics.Color.parseColor("#E2C195"));
         btnReload.setPadding(chatDp(ctx, 10), chatDp(ctx, 4), chatDp(ctx, 10), chatDp(ctx, 4));
         btnReload.setOnClickListener(v -> openAdminChatThread(container, resolvedThreadId, email, phone));
 
@@ -1974,7 +1974,7 @@ public class AdminFragment extends Fragment {
 
         android.widget.ScrollView chatScroll = new android.widget.ScrollView(ctx);
         chatScroll.setFillViewport(true);
-        chatScroll.setBackground(chatBoxBg(ctx, android.graphics.Color.parseColor("#EBF1ED"), android.graphics.Color.parseColor("#D5E0D9"), 14, 1));
+        chatScroll.setBackground(chatBoxBg(ctx, android.graphics.Color.parseColor("#0E0F13"), android.graphics.Color.parseColor("#2B2927"), 16, 1));
         int sh = Math.max(chatDp(ctx, 260), Math.min(chatDp(ctx, 390), Math.round(ctx.getResources().getDisplayMetrics().heightPixels * 0.43f)));
         LinearLayout.LayoutParams msgBoxLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, sh);
         msgBoxLp.setMargins(0, 0, 0, chatDp(ctx, 8));
@@ -1992,7 +1992,7 @@ public class AdminFragment extends Fragment {
 
         android.widget.TextView tvLoading = new android.widget.TextView(ctx);
         tvLoading.setText("جاري تحميل الرسائل...");
-        tvLoading.setTextColor(android.graphics.Color.parseColor("#74877D"));
+        tvLoading.setTextColor(android.graphics.Color.parseColor("#A39E95"));
         tvLoading.setGravity(android.view.Gravity.CENTER);
         msgsBox.addView(tvLoading);
 
@@ -2001,12 +2001,12 @@ public class AdminFragment extends Fragment {
         composer.setOrientation(LinearLayout.HORIZONTAL);
         composer.setGravity(android.view.Gravity.CENTER_VERTICAL);
         composer.setPadding(chatDp(ctx, 8), chatDp(ctx, 8), chatDp(ctx, 8), chatDp(ctx, 8));
-        composer.setBackground(chatBoxBg(ctx, android.graphics.Color.WHITE, android.graphics.Color.parseColor("#C99A2E"), 14, 1));
+        composer.setBackground(chatBoxBg(ctx, android.graphics.Color.parseColor("#14151B"), android.graphics.Color.parseColor("#635139"), 16, 1));
 
         EditText etReply = new EditText(ctx);
         etReply.setHint("اكتب رد الإدارة للعميل...");
-        etReply.setTextColor(android.graphics.Color.parseColor("#122018"));
-        etReply.setHintTextColor(android.graphics.Color.parseColor("#74877D"));
+        etReply.setTextColor(android.graphics.Color.parseColor("#F4F1EA"));
+        etReply.setHintTextColor(android.graphics.Color.parseColor("#78736A"));
         etReply.setTextSize(14);
         etReply.setBackground(null);
         etReply.setPadding(chatDp(ctx, 8), chatDp(ctx, 6), chatDp(ctx, 8), chatDp(ctx, 6));
@@ -2017,8 +2017,8 @@ public class AdminFragment extends Fragment {
         bSend.setAllCaps(false);
         bSend.setTextSize(13);
         bSend.setTypeface(null, android.graphics.Typeface.BOLD);
-        bSend.setTextColor(android.graphics.Color.parseColor("#122018"));
-        bSend.setBackground(chatBoxBg(ctx, android.graphics.Color.parseColor("#D4AF37"), android.graphics.Color.parseColor("#946E18"), 12, 1));
+        bSend.setTextColor(android.graphics.Color.parseColor("#1A140B"));
+        bSend.setBackground(chatBoxBg(ctx, android.graphics.Color.parseColor("#C8A97E"), android.graphics.Color.parseColor("#635139"), 12, 1));
         bSend.setPadding(chatDp(ctx, 16), chatDp(ctx, 8), chatDp(ctx, 16), chatDp(ctx, 8));
         LinearLayout.LayoutParams sendLp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, chatDp(ctx, 42));
@@ -2039,7 +2039,7 @@ public class AdminFragment extends Fragment {
             if (msgList.isEmpty()) {
                 android.widget.TextView empty = new android.widget.TextView(c2);
                 empty.setText("لا توجد رسائل بعد. اكتب أول رد من الأسفل.");
-                empty.setTextColor(android.graphics.Color.parseColor("#74877D"));
+                empty.setTextColor(android.graphics.Color.parseColor("#A39E95"));
                 empty.setGravity(android.view.Gravity.CENTER);
                 msgsBox.addView(empty);
                 return;
@@ -2049,9 +2049,9 @@ public class AdminFragment extends Fragment {
                 android.widget.TextView bo = new android.widget.TextView(c2);
                 bo.setText("↑ عرض الرسائل الأقدم (" + st + ")");
                 bo.setTextSize(12); bo.setTypeface(null, android.graphics.Typeface.BOLD);
-                bo.setTextColor(android.graphics.Color.parseColor("#14422C"));
+                bo.setTextColor(android.graphics.Color.parseColor("#E2C195"));
                 bo.setPadding(chatDp(c2, 12), chatDp(c2, 6), chatDp(c2, 12), chatDp(c2, 6));
-                bo.setBackground(chatBoxBg(c2, android.graphics.Color.WHITE, android.graphics.Color.parseColor("#C99A2E"), 14, 1));
+                bo.setBackground(chatBoxBg(c2, android.graphics.Color.parseColor("#1E1810"), android.graphics.Color.parseColor("#635139"), 14, 1));
                 LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
                 olp.gravity = android.view.Gravity.CENTER_HORIZONTAL; olp.bottomMargin = chatDp(c2, 8);
                 bo.setLayoutParams(olp);
@@ -2075,24 +2075,24 @@ public class AdminFragment extends Fragment {
                 bubble.setPadding(chatDp(c2, 12), chatDp(c2, 8), chatDp(c2, 12), chatDp(c2, 8));
                 bubble.setBackground(chatBoxBg(
                     c2,
-                    android.graphics.Color.parseColor(isAdmin ? "#14422C" : "#FFFFFF"),
-                    android.graphics.Color.parseColor(isAdmin ? "#14422C" : "#D5E0D9"),
-                    14,
-                    isAdmin ? 0 : 1
+                    android.graphics.Color.parseColor(isAdmin ? "#072319" : "#1C1D24"),
+                    android.graphics.Color.parseColor(isAdmin ? "#0B4F38" : "#2B2927"),
+                    16,
+                    1
                 ));
 
                 android.widget.TextView tvWho = new android.widget.TextView(c2);
                 tvWho.setText(isAdmin ? "الإدارة" : "العميل");
                 tvWho.setTextSize(10);
                 tvWho.setTypeface(null, android.graphics.Typeface.BOLD);
-                tvWho.setTextColor(android.graphics.Color.parseColor(isAdmin ? "#F2D26B" : "#14422C"));
+                tvWho.setTextColor(android.graphics.Color.parseColor(isAdmin ? "#4EDEA3" : "#E2C195"));
                 bubble.addView(tvWho);
 
                 android.widget.TextView tvMsg = new android.widget.TextView(c2);
                 tvMsg.setText(m.message);
                 tvMsg.setTextSize(14);
                 tvMsg.setTextIsSelectable(true);
-                tvMsg.setTextColor(android.graphics.Color.parseColor(isAdmin ? "#FFFFFF" : "#122018"));
+                tvMsg.setTextColor(android.graphics.Color.parseColor("#F4F1EA"));
                 tvMsg.setPadding(0, chatDp(c2, 2), 0, chatDp(c2, 2));
                 bubble.addView(tvMsg);
 
@@ -2100,7 +2100,7 @@ public class AdminFragment extends Fragment {
                     android.widget.TextView tvDt = new android.widget.TextView(c2);
                     tvDt.setText(m.date);
                     tvDt.setTextSize(10);
-                    tvDt.setTextColor(android.graphics.Color.parseColor(isAdmin ? "#C8DDD1" : "#74877D"));
+                    tvDt.setTextColor(android.graphics.Color.parseColor("#A39E95"));
                     bubble.addView(tvDt);
                 }
 

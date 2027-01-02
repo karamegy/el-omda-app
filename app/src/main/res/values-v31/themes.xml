@@ -1,12 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.OmdaBlackRoom.Splash" parent="Theme.OmdaBlackRoom">
-        <item name="android:windowBackground">@color/royal_emerald_dark</item>
-        <item name="android:windowSplashScreenBackground">@color/royal_emerald_dark</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
-        <item name="android:windowSplashScreenIconBackgroundColor">@color/royal_emerald_dark</item>
-        <item name="android:statusBarColor">@color/royal_emerald_dark</item>
-        <item name="android:navigationBarColor">@color/royal_emerald_dark</item>
+        <item name="android:windowBackground">@color/black_room_bg</item>
+        <item name="android:statusBarColor">@color/black_room_bg</item>
+        <item name="android:navigationBarColor">@color/black_room_bg</item>
         <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowSplashScreenBackground">@color/black_room_bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
     </style>
 </resources>

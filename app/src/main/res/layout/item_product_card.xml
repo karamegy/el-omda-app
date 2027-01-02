@@ -5,9 +5,9 @@
     android:layout_height="wrap_content"
     android:layout_margin="5dp"
     app:cardBackgroundColor="@color/black_room_card"
-    app:cardCornerRadius="16dp"
-    app:cardElevation="4dp"
-    app:strokeColor="@color/black_room_stroke"
+    app:cardCornerRadius="20dp"
+    app:cardElevation="0dp"
+    app:strokeColor="@color/royal_gold_dim"
     app:strokeWidth="1dp">
 
     <LinearLayout
@@ -17,7 +17,7 @@
 
         <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="135dp"
+            android:layout_height="136dp"
             android:background="@color/black_room_surface">
 
             <ImageView
@@ -33,13 +33,13 @@
                 android:layout_height="wrap_content"
                 android:layout_gravity="top|start"
                 android:layout_margin="8dp"
-                android:background="@drawable/bg_badge_emerald"
-                android:paddingStart="8dp"
+                android:background="@drawable/bg_live_pill"
+                android:paddingStart="9dp"
                 android:paddingTop="3dp"
-                android:paddingEnd="8dp"
+                android:paddingEnd="9dp"
                 android:paddingBottom="3dp"
                 android:text="تصدير B2B"
-                android:textColor="@color/royal_gold_bright"
+                android:textColor="@color/royal_emerald_light"
                 android:textSize="10sp"
                 android:textStyle="bold"
                 android:visibility="gone" />
@@ -49,7 +49,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:padding="10dp">
+            android:padding="12dp">
 
             <TextView
                 android:id="@+id/tvProductName"
@@ -74,19 +74,19 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:textColor="@color/royal_gold_text"
+                    android:textColor="@color/royal_gold_bright"
                     android:textSize="14sp"
                     android:textStyle="bold" />
 
                 <ImageButton
                     android:id="@+id/btnQuickAction"
-                    android:layout_width="42dp"
-                    android:layout_height="42dp"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
                     android:background="@drawable/bg_gold_circle"
                     android:contentDescription="Add"
                     android:padding="9dp"
                     android:src="@drawable/ic_add"
-                    app:tint="@color/royal_emerald_dark" />
+                    app:tint="@color/on_gold" />
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>

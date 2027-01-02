@@ -2226,3 +2226,600 @@ body::before {
         height: 44px;
     }
 }
+
+
+/* ============================================================================
+   OBSIDIAN HARVEST — INDUSTRIAL LUXURY DESIGN SYSTEM (EL-OMDA EDITION)
+   Deep Matte Obsidian (#070709) + Brushed Champagne Gold (#C8A97E) + Live Emerald (#10B981)
+   ============================================================================ */
+:root {
+    --primary: #14151B;
+    --primary-dark: #070709;
+    --primary-light: #1C1D24;
+    --accent: #C8A97E;
+    --accent-warm: #E2C195;
+    --accent-light: #E2C195;
+    --emerald: #10B981;
+    --emerald-soft: #4EDEA3;
+    --emerald-surface: #072319;
+    --emerald-outline: #0B4F38;
+    --gold-surface: #1E1810;
+    --gold-outline: #635139;
+    --bg-main: #070709;
+    --surface: #0E0F13;
+    --surface-card: #14151B;
+    --surface-high: #1C1D24;
+    --white: #14151B;
+    --text-dark: #F4F1EA;
+    --text-muted: #A39E95;
+    --border-color: rgba(200, 169, 126, 0.24);
+    --shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
+    --shadow-hover: 0 16px 40px rgba(0, 0, 0, 0.62);
+    --radius: 20px;
+    --radius-sm: 14px;
+}
+
+* {
+    font-family: 'IBM Plex Sans Arabic', 'Cairo', sans-serif;
+}
+
+body {
+    background-color: #070709;
+    color: #F4F1EA;
+    font-variant-numeric: tabular-nums;
+}
+
+body::before {
+    background:
+        radial-gradient(circle at 82% 8%, rgba(16, 185, 129, 0.08) 0%, transparent 40%),
+        radial-gradient(circle at 18% 12%, rgba(200, 169, 126, 0.10) 0%, transparent 45%);
+}
+
+.smoke-bg {
+    background:
+        radial-gradient(circle at 25% 75%, rgba(200, 169, 126, 0.04) 0%, transparent 45%),
+        radial-gradient(circle at 75% 30%, rgba(16, 185, 129, 0.04) 0%, transparent 50%);
+}
+
+.bg-logo-watermark {
+    opacity: 0.025;
+    filter: grayscale(0.4) brightness(1.4);
+}
+
+/* Glass Obsidian Header */
+.royal-header {
+    background: linear-gradient(180deg, rgba(14, 15, 19, 0.96) 0%, rgba(7, 7, 9, 0.94) 100%);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-bottom: 1px solid rgba(200, 169, 126, 0.35);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+}
+
+.royal-emblem-ring {
+    background: radial-gradient(circle at 30% 25%, rgba(200, 169, 126, 0.24), rgba(30, 24, 16, 0.92) 75%);
+    border: 1px solid rgba(200, 169, 126, 0.52);
+    color: #E2C195;
+    box-shadow: 0 0 22px -4px rgba(200, 169, 126, 0.35);
+}
+
+.royal-brand-title {
+    color: #F4F1EA;
+    letter-spacing: 0;
+}
+
+.royal-brand-sub {
+    color: #C8A97E;
+}
+
+.royal-brand-tagline {
+    color: #A39E95;
+}
+
+.header-icon-btn {
+    background: rgba(20, 21, 27, 0.85);
+    border: 1px solid rgba(200, 169, 126, 0.38);
+    color: #E2C195;
+}
+
+.header-icon-btn:hover {
+    background: #C8A97E;
+    color: #1A140B;
+}
+
+.royal-search-wrapper input {
+    background: #14151B;
+    color: #F4F1EA;
+    border: 1px solid rgba(200, 169, 126, 0.36);
+}
+
+.royal-search-wrapper input::placeholder {
+    color: #78736A;
+}
+
+/* Side Drawer */
+.side-drawer {
+    background: #0E0F13;
+    border-inline-end: 1px solid rgba(200, 169, 126, 0.28);
+}
+
+.drawer-header {
+    background: #14151B;
+    border-bottom: 1px solid rgba(200, 169, 126, 0.28);
+}
+
+.drawer-brand h3,
+.drawer-brand i {
+    color: #E2C195;
+}
+
+.drawer-item {
+    background: #14151B;
+    color: #F4F1EA;
+    border: 1px solid #2B2927;
+    border-radius: 14px;
+    margin-bottom: 6px;
+}
+
+.drawer-item:hover {
+    background: #1C1D24;
+    border-color: rgba(200, 169, 126, 0.45);
+}
+
+.drawer-item i {
+    color: #C8A97E;
+}
+
+.drawer-item.admin-highlight {
+    background: #072319;
+    border-color: #0B4F38;
+    color: #4EDEA3;
+}
+
+.drawer-auth-btn {
+    background: linear-gradient(135deg, #E2C195 0%, #C8A97E 55%, #9B7C52 100%);
+    color: #1A140B;
+    border-radius: 14px;
+    font-weight: 700;
+}
+
+/* Category Chips Bar */
+.categories-nav {
+    background: rgba(14, 15, 19, 0.90);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid rgba(200, 169, 126, 0.16);
+}
+
+.cat-chip {
+    background: #14151B;
+    color: #A39E95;
+    border: 1px solid #2B2927;
+    border-radius: 9999px;
+}
+
+.cat-chip:hover {
+    border-color: rgba(200, 169, 126, 0.45);
+    color: #F4F1EA;
+}
+
+.cat-chip.active {
+    background: #1E1810;
+    color: #E2C195;
+    border: 1px solid #C8A97E;
+    box-shadow: 0 0 18px -4px rgba(200, 169, 126, 0.32);
+}
+
+/* Obsidian Harvest 3D Container Hero Card */
+@keyframes obsidianLevitate {
+    0%, 100% { transform: translateY(0px) scale(1); }
+    50% { transform: translateY(-6px) scale(1.015); }
+}
+
+@keyframes obsidianPulse {
+    0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
+    70% { box-shadow: 0 0 0 8px rgba(16, 185, 129, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+}
+
+.hero-banner.obsidian-hero {
+    background: linear-gradient(155deg, #161720 0%, #0E0F13 55%, #090A0D 100%);
+    border: 1px solid rgba(200, 169, 126, 0.42);
+    box-shadow: inset 0 1px 0 rgba(226, 193, 149, 0.20), 0 18px 40px rgba(0, 0, 0, 0.55);
+    border-radius: 24px;
+    padding: 20px;
+    color: #F4F1EA;
+    position: relative;
+    overflow: hidden;
+    margin-bottom: 16px;
+}
+
+.obsidian-hero-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.obsidian-eyebrow {
+    display: inline-block;
+    color: #C8A97E;
+    font-size: 0.78rem;
+    font-weight: 600;
+    margin-bottom: 4px;
+}
+
+.hero-banner.obsidian-hero h2 {
+    color: #F4F1EA;
+    font-size: clamp(1.2rem, 3vw, 1.7rem);
+    line-height: 1.35;
+    margin-bottom: 6px;
+}
+
+.hero-banner.obsidian-hero p {
+    color: #A39E95;
+    font-size: 0.88rem;
+    margin: 0;
+}
+
+.obsidian-protein-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    background: #072319;
+    border: 1px solid #0B4F38;
+    color: #4EDEA3;
+    border-radius: 9999px;
+    padding: 6px 14px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.live-dot-pulse {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #10B981;
+    display: inline-block;
+    animation: obsidianPulse 2s ease-out infinite;
+}
+
+.obsidian-hero-stage {
+    margin: 16px auto 14px;
+    max-width: 520px;
+    border-radius: 18px;
+    overflow: hidden;
+    border: 1px solid rgba(200, 169, 126, 0.22);
+    background: #070709;
+    position: relative;
+}
+
+.obsidian-container-img {
+    width: 100%;
+    max-height: 220px;
+    object-fit: cover;
+    display: block;
+    animation: obsidianLevitate 4.4s ease-in-out infinite;
+}
+
+.obsidian-metrics-bar {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    background: rgba(7, 7, 9, 0.72);
+    border: 1px solid #2B2927;
+    border-radius: 16px;
+    padding: 12px 10px;
+}
+
+.obsidian-metric {
+    text-align: center;
+    position: relative;
+}
+
+.obsidian-metric:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    inset-inline-end: -5px;
+    top: 15%;
+    height: 70%;
+    width: 1px;
+    background: #2B2927;
+}
+
+.obsidian-metric .metric-label {
+    display: block;
+    font-size: 0.72rem;
+    color: #A39E95;
+    margin-bottom: 3px;
+}
+
+.obsidian-metric .metric-value {
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: #F4F1EA;
+}
+
+.obsidian-metric .metric-value.gold { color: #E2C195; }
+.obsidian-metric .metric-value.emerald { color: #4EDEA3; }
+
+/* 2-Column Industrial Bento Command Grid */
+.obsidian-bento-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+    margin-bottom: 18px;
+}
+
+@media (min-width: 900px) {
+    .obsidian-bento-grid {
+        grid-template-columns: repeat(4, 1fr);
+    }
+}
+
+.obsidian-bento-card {
+    appearance: none;
+    text-align: right;
+    background: linear-gradient(155deg, #16171F 0%, #101116 100%);
+    border-radius: 20px;
+    padding: 15px;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, box-shadow 0.2s ease;
+    color: #F4F1EA;
+}
+
+.obsidian-bento-card.bento-gold {
+    border: 1px solid rgba(200, 169, 126, 0.40);
+    box-shadow: inset 0 1px 0 rgba(226, 193, 149, 0.16);
+}
+
+.obsidian-bento-card.bento-emerald {
+    border: 1px solid rgba(16, 185, 129, 0.38);
+    box-shadow: inset 0 1px 0 rgba(78, 222, 163, 0.14);
+}
+
+.obsidian-bento-card:hover {
+    transform: translateY(-3px);
+}
+
+.obsidian-bento-card.bento-gold:hover {
+    border-color: #C8A97E;
+    box-shadow: 0 12px 26px rgba(0, 0, 0, 0.5), 0 0 20px -6px rgba(200, 169, 126, 0.30);
+}
+
+.obsidian-bento-card.bento-emerald:hover {
+    border-color: #10B981;
+    box-shadow: 0 12px 26px rgba(0, 0, 0, 0.5), 0 0 20px -6px rgba(16, 185, 129, 0.28);
+}
+
+.obsidian-bento-card .bento-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+}
+
+.bento-icon-well {
+    width: 42px;
+    height: 42px;
+    border-radius: 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.05rem;
+}
+
+.bento-icon-well.well-gold {
+    background: radial-gradient(circle at 30% 25%, rgba(200, 169, 126, 0.22), rgba(30, 24, 16, 0.90) 75%);
+    border: 1px solid rgba(200, 169, 126, 0.48);
+    color: #E2C195;
+    box-shadow: 0 0 16px -4px rgba(200, 169, 126, 0.30);
+}
+
+.bento-icon-well.well-emerald {
+    background: radial-gradient(circle at 30% 25%, rgba(16, 185, 129, 0.22), rgba(7, 35, 25, 0.90) 75%);
+    border: 1px solid rgba(16, 185, 129, 0.48);
+    color: #4EDEA3;
+    box-shadow: 0 0 16px -4px rgba(16, 185, 129, 0.28);
+}
+
+.bento-tag {
+    font-size: 0.74rem;
+    font-weight: 600;
+}
+
+.bento-tag.gold { color: #C8A97E; }
+.bento-tag.emerald { color: #4EDEA3; }
+
+.obsidian-bento-card strong {
+    font-size: 0.96rem;
+    font-weight: 700;
+    color: #F4F1EA;
+}
+
+.obsidian-bento-card > span {
+    font-size: 0.76rem;
+    color: #A39E95;
+    line-height: 1.45;
+}
+
+/* Cards, Product Tiles, Market Cards, Quality Certs, Forms & Modals */
+.dynamic-carousel-card,
+.product-card,
+.form-card,
+.market-price-card,
+.quality-cert-card,
+.profile-card,
+.order-card,
+.admin-card,
+.stat-card,
+.credit-card,
+.modal-container,
+.pay-admin-panel-card {
+    background: #14151B !important;
+    color: #F4F1EA;
+    border: 1px solid rgba(200, 169, 126, 0.26) !important;
+    border-radius: 20px;
+    box-shadow: inset 0 1px 0 rgba(244, 241, 234, 0.06), 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+.product-card:hover {
+    border-color: rgba(200, 169, 126, 0.58) !important;
+}
+
+.product-info h3,
+.section-title h3,
+.section-title h2,
+.modal-header h3,
+.form-card h3,
+.profile-card h3 {
+    color: #F4F1EA;
+}
+
+.section-title span,
+.product-desc,
+.profile-card p,
+.form-card p {
+    color: #A39E95;
+}
+
+.product-price {
+    color: #E2C195 !important;
+}
+
+.carousel-icon-box {
+    background: radial-gradient(circle at 30% 25%, rgba(200, 169, 126, 0.22), #1E1810 80%) !important;
+    border: 1px solid rgba(200, 169, 126, 0.48);
+    color: #E2C195 !important;
+    border-radius: 14px;
+}
+
+.carousel-badge {
+    background: #1E1810 !important;
+    color: #E2C195 !important;
+    border: 1px solid #635139;
+    border-radius: 9999px;
+}
+
+/* Form Controls */
+input[type="text"],
+input[type="email"],
+input[type="password"],
+input[type="tel"],
+input[type="number"],
+input[type="url"],
+input[type="search"],
+select,
+textarea {
+    background: #0E0F13 !important;
+    color: #F4F1EA !important;
+    border: 1px solid #2B2927 !important;
+    border-radius: 12px;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+    border-color: #C8A97E !important;
+    outline: none;
+    box-shadow: 0 0 0 2px rgba(200, 169, 126, 0.18);
+}
+
+.input-group label {
+    color: #E2C195;
+}
+
+.btn-submit,
+.btn-add-cart,
+.btn-primary-gold {
+    background: linear-gradient(135deg, #E2C195 0%, #C8A97E 55%, #9B7C52 100%) !important;
+    color: #1A140B !important;
+    border: none !important;
+    font-weight: 700;
+}
+
+/* Floating Pill Bottom Navigation */
+.bottom-nav {
+    background: rgba(20, 21, 27, 0.94) !important;
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(200, 169, 126, 0.42) !important;
+    border-radius: 9999px !important;
+    width: calc(100% - 24px) !important;
+    max-width: 560px;
+    left: 50% !important;
+    right: auto !important;
+    transform: translateX(-50%);
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px)) !important;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(226, 193, 149, 0.18);
+    padding: 4px 10px;
+}
+
+.bottom-nav .nav-item {
+    color: #A39E95;
+    border-radius: 9999px;
+    transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.bottom-nav .nav-item.active {
+    background: #1E1810;
+    color: #E2C195 !important;
+    border: 1px solid rgba(200, 169, 126, 0.45);
+}
+
+.nav-cart-floating {
+    background: linear-gradient(135deg, #E2C195 0%, #C8A97E 55%, #8F734B 100%) !important;
+    color: #1A140B !important;
+    border: 3px solid #070709 !important;
+    box-shadow: 0 8px 24px rgba(200, 169, 126, 0.35);
+}
+
+/* Admin Tabs & Tables */
+.tab-btn {
+    background: #14151B;
+    color: #A39E95;
+    border: 1px solid #2B2927;
+    border-radius: 9999px;
+}
+
+.tab-btn.active {
+    background: #1E1810;
+    color: #E2C195;
+    border-color: #C8A97E;
+}
+
+table {
+    color: #F4F1EA;
+}
+
+th {
+    background: #1C1D24;
+    color: #E2C195;
+}
+
+td {
+    border-color: #2B2927;
+}
+
+/* Keep printable/exportable invoice paper crisp white with dark ink for printing & PNG exports */
+#invoicePrintArea,
+#invoicePrintArea *,
+#exportProformaPreview,
+#exportProformaPreview * {
+    color: #111827;
+}
+
+#invoicePrintArea,
+#exportProformaPreview {
+    background: #ffffff !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .obsidian-container-img,
+    .live-dot-pulse {
+        animation: none !important;
+    }
+}

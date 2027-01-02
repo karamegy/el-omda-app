@@ -1,4 +1,4 @@
-const CACHE_NAME = 'el-omda-cache-v44';
+const CACHE_NAME = 'el-omda-cache-v45';
 
 const assetsToCache = [
   './',
@@ -13,7 +13,8 @@ const assetsToCache = [
   './privacy-policy.html',
   './manifest.json',
   './icon1-192.png',
-  './icon1-512.png'
+  './icon1-512.png',
+  './export-container.jpg'
 ];
 
 // تثبيت التخزين المؤقت الأساسي فوراً

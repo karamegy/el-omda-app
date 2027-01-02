@@ -44,7 +44,8 @@ jobs:
             sw.js \
             manifest.json \
             icon1-192.png \
-            icon1-512.png
+            icon1-512.png \
+            export-container.jpg
           do
             if [ -f "$f" ]; then
               cp "$f" "_site/$f"

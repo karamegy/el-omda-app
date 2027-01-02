@@ -2,186 +2,429 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // ============================================================
+    // === دوال التحقق من الهوية والرتب الإدارية (العمدة + GITI) ===
+    // ============================================================
     function isSignedIn() {
       return request.auth != null && request.auth.token.email != null;
+    }
+
+    function userEmail() {
+      return request.auth.token.email;
     }
 
     function emailLower() {
       return request.auth.token.email.lower();
     }
 
-    function isSuperAdmin() {
-      return isSignedIn() && (
-        emailLower() == 'haretg@gmail.com' ||
-        emailLower() == 'karamegy@gmail.com'
-      );
+    function emailMatches(val) {
+      return isSignedIn() && val is string && (val == userEmail() || val.lower() == emailLower());
     }
 
-    function userDocRole() {
-      let exact = /databases/$(database)/documents/users/$(request.auth.token.email);
-      let lower = /databases/$(database)/documents/users/$(emailLower());
-      return exists(exact)
-        ? get(exact).data.role
-        : (exists(lower) ? get(lower).data.role : 'customer');
+    function isSuperAdminEmail() {
+      return isSignedIn() && emailLower() in ['haretg@gmail.com', 'karamegy@gmail.com'];
+    }
+
+    function currentRole() {
+      let exactPath = /databases/$(database)/documents/users/$(userEmail());
+      let lowerPath = /databases/$(database)/documents/users/$(emailLower());
+      return exists(exactPath)
+        ? get(exactPath).data.get('role', get(exactPath).data.get('rol', get(exactPath).data.get('col', 'customer')))
+        : (exists(lowerPath)
+            ? get(lowerPath).data.get('role', get(lowerPath).data.get('rol', get(lowerPath).data.get('col', 'customer')))
+            : 'customer');
     }
 
     function isAdmin() {
-      return isSuperAdmin() || (isSignedIn() && userDocRole() == 'admin');
+      return isSuperAdminEmail() || (isSignedIn() && currentRole() == 'admin');
     }
 
     function isManagerOrAccountant() {
-      return isAdmin() || (isSignedIn() && userDocRole() in ['assistant_manager', 'accountant']);
+      return isAdmin() || (isSignedIn() && currentRole() in ['assistant_manager', 'accountant']);
     }
 
     function isStaff() {
-      return isManagerOrAccountant() || (isSignedIn() && userDocRole() == 'employee');
+      return isManagerOrAccountant() || (isSignedIn() && currentRole() == 'employee');
     }
 
     function isDriver() {
-      return isAdmin() || (isSignedIn() && userDocRole() in ['driver', 'assistant_manager']);
+      return isAdmin() || (isSignedIn() && currentRole() in ['driver', 'assistant_manager']);
     }
 
-    // 1. Public Storefront Catalog & Market Data (read-only for public, write for staff)
-    match /products/{id} {
-      allow read: if true;
-      allow write: if isStaff();
-    }
-    match /categories/{id} {
-      allow read: if true;
-      allow write: if isStaff();
-    }
-    match /market_prices/{id} {
-      allow read: if true;
-      allow write: if isStaff();
-    }
-    match /quality_certs/{id} {
-      allow read: if true;
-      allow write: if isStaff();
-    }
-    match /export_specs/{id} {
-      allow read: if true;
-      allow write: if isStaff();
-    }
-    match /export_docs/{id} {
-      allow read: if true;
-      allow write: if isStaff();
-    }
-    match /coupons/{id} {
-      allow read: if isSignedIn();
-      allow write: if isManagerOrAccountant();
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
 
-    // 2. App Settings (public read for payment accounts & export config; ONLY admin/manager can modify)
-    match /app_settings/{docId} {
-      allow read: if true;
-      allow write: if isAdmin();
-    }
+    // ============================================================
+    // 1. فهرس المحادثات المختصر (chat_threads)
+    // ============================================================
+    match /chat_threads/{threadEmail} {
+      allow read: if isStaff() || emailMatches(threadEmail);
 
-    // 3. Users (owner can read & update own profile WITHOUT escalating role/creditLimit)
-    match /users/{userId} {
-      allow read: if isStaff() || (isSignedIn() && (userId == request.auth.token.email || userId.lower() == emailLower()));
-      allow create: if isSignedIn()
-        && (userId == request.auth.token.email || userId.lower() == emailLower())
-        && (!('role' in request.resource.data) || request.resource.data.role == 'customer')
-        && (!('rol' in request.resource.data) || request.resource.data.rol == 'customer')
-        && (!('col' in request.resource.data) || request.resource.data.col == 'customer')
-        && !('creditLimit' in request.resource.data);
-      allow update: if isAdmin() || (
-        isSignedIn()
-        && (userId == request.auth.token.email || userId.lower() == emailLower())
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'rol', 'col', 'creditLimit'])
+      allow create, update: if isStaff() || (
+        emailMatches(threadEmail) &&
+        emailMatches(request.resource.data.userEmail) &&
+        request.resource.data.lastSender == 'client' &&
+        isValidString(request.resource.data.lastMsg, 1, 2000)
       );
+
       allow delete: if isAdmin();
     }
 
-    // 4. Orders (owner reads own orders; customer can create own order or rate delivered order; drivers update assigned POD/COD)
+    // ============================================================
+    // 2. رسائل الشات التفصيلية (chats)
+    // ============================================================
+    match /chats/{chatId} {
+      allow read: if isStaff() || emailMatches(resource.data.userEmail);
+
+      allow create: if (
+        emailMatches(request.resource.data.userEmail) &&
+        request.resource.data.sender == 'client' &&
+        isValidString(request.resource.data.message, 1, 2000)
+      ) || (
+        isStaff() &&
+        request.resource.data.sender == 'admin' &&
+        isValidString(request.resource.data.message, 1, 5000)
+      );
+
+      allow update, delete: if isAdmin();
+    }
+
+    // ============================================================
+    // 3. طلبات الشراء والفواتير (orders) — تأمين صارم ضد تزييف الدفع
+    // ============================================================
     match /orders/{orderId} {
-      allow read: if isStaff()
-        || (isSignedIn() && resource.data.userEmail != null && resource.data.userEmail.lower() == emailLower())
-        || (isDriver() && resource.data.assignedDriver != null && resource.data.assignedDriver.lower() == emailLower());
-      allow create: if isSignedIn()
-        && request.resource.data.userEmail != null
-        && request.resource.data.userEmail.lower() == emailLower();
-      allow update: if isStaff()
-        || (isDriver() && resource.data.assignedDriver != null && resource.data.assignedDriver.lower() == emailLower())
-        || (isSignedIn()
-            && resource.data.userEmail != null
-            && resource.data.userEmail.lower() == emailLower()
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['customerRating']));
+      allow read: if isStaff() ||
+        (isDriver() && emailMatches(resource.data.assignedDriver)) ||
+        emailMatches(resource.data.userEmail);
+
+      allow create: if isSignedIn() &&
+        emailMatches(request.resource.data.userEmail) &&
+        request.resource.data.items is list &&
+        request.resource.data.items.size() > 0 &&
+        request.resource.data.items.size() <= 500 &&
+        request.resource.data.total is number &&
+        request.resource.data.total > 0 &&
+        request.resource.data.status in [
+          'قيد المراجعة والشحن',
+          'بانتظار مراجعة التحويل',
+          'بانتظار مراجعة وإثبات التحويل',
+          'طلب آجل - بانتظار موافقة الإدارة',
+          'طلب جديد - دفع عند الاستلام (غير مسدد)'
+        ] &&
+        // قائمة سماح صارمة لحالة الدفع عند الإنشاء (تمنع تماماً verified أو paid)
+        request.resource.data.get('paymentStatus', '') in [
+          '',
+          'pending',
+          'pending_verification',
+          'unpaid_cod',
+          'credit_unpaid'
+        ] &&
+        // منع العميل من حقن أي حقول اعتماد إدارية أو تحصيل نقدي عند إنشاء الطلب
+        !('verifiedBy' in request.resource.data) &&
+        !('paidAt' in request.resource.data) &&
+        !('driverCashCollected' in request.resource.data) &&
+        !('driverCashAmount' in request.resource.data) &&
+        request.resource.data.get('assignedVehicle', 'غير محدد') in ['', 'غير محدد'] &&
+        request.resource.data.get('assignedDriver', 'غير محدد') in ['', 'غير محدد'];
+
+      allow update: if isStaff() || (
+        // صلاحيات السائق: تأكيد التسليم + التوقيع الإلكتروني POD + الميزان + إثبات استلام النقدية فقط
+        isDriver() &&
+        emailMatches(resource.data.assignedDriver) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'deliveredAt', 'deliveredBy',
+          'podSignature', 'podRecipient', 'podTimestamp',
+          'weighbridgeNetKg', 'weighbridgeTicketId',
+          'driverCashCollected', 'driverCashAmount'
+        ]) &&
+        (!('status' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          request.resource.data.status in [
+            'تم التسليم بنجاح',
+            'تم التسليم (النقدية مع السائق - بانتظار التوريد)',
+            'تم التسليم (لم يُحصّل النقدي بعد)'
+          ]) &&
+        (!('driverCashCollected' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          request.resource.data.driverCashCollected is bool) &&
+        (!('driverCashAmount' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          (request.resource.data.driverCashAmount is number && request.resource.data.driverCashAmount >= 0))
+      ) || (
+        // صلاحية العميل: إضافة تقييم النجوم لطلبه فقط
+        emailMatches(resource.data.userEmail) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['customerRating']) &&
+        request.resource.data.customerRating is number &&
+        request.resource.data.customerRating >= 1 &&
+        request.resource.data.customerRating <= 5
+      );
+
       allow delete: if isAdmin();
     }
 
-    // 5. Payment Transfers (STRICTLY staff or transfer owner — never public!)
-    match /payment_transfers/{trId} {
-      allow read: if isStaff()
-        || (isSignedIn() && resource.data.userEmail != null && resource.data.userEmail.lower() == emailLower());
-      allow create: if isSignedIn()
-        && request.resource.data.userEmail != null
-        && request.resource.data.userEmail.lower() == emailLower()
-        && request.resource.data.status == 'pending';
+    // ============================================================
+    // 4. المحاسبة وسداد الآجل والتحويلات الإلكترونية (حماية مالية مشددة)
+    // ============================================================
+    match /credit_payments/{paymentId} {
+      allow read: if isStaff() || emailMatches(resource.data.clientEmail);
+      allow create, update: if isManagerOrAccountant() &&
+        request.resource.data.amount is number &&
+        request.resource.data.amount > 0;
+      allow delete: if isAdmin();
+    }
+
+    match /payment_transfers/{transferId} {
+      allow read: if isStaff() ||
+        emailMatches(resource.data.get('clientEmail', '')) ||
+        emailMatches(resource.data.get('userEmail', ''));
+
+      allow create: if isSignedIn() &&
+        (
+          emailMatches(request.resource.data.get('clientEmail', '')) ||
+          emailMatches(request.resource.data.get('userEmail', ''))
+        ) &&
+        request.resource.data.amount is number &&
+        request.resource.data.amount > 0 &&
+        request.resource.data.status == 'pending' &&
+        !('reviewedBy' in request.resource.data) &&
+        !('reviewedAt' in request.resource.data);
+
       allow update: if isManagerOrAccountant();
       allow delete: if isAdmin();
     }
 
-    // 6. Credit Payments Ledger (owner reads own payments; only admin/accountant writes)
-    match /credit_payments/{payId} {
-      allow read: if isStaff()
-        || (isSignedIn() && resource.data.clientEmail != null && resource.data.clientEmail.lower() == emailLower());
-      allow create, update: if isManagerOrAccountant();
+    match /app_settings/{settingId} {
+      allow read: if true;
+      // حصري للمدير العام فقط لمنع أي موظف من تغيير حسابات التحويل (InstaPay / المحافظ)
+      allow write: if isAdmin();
+    }
+
+    // ============================================================
+    // 5. حسابات المستخدمين والرتب والسقف الائتماني وطلبات حذف الحساب
+    // ============================================================
+    match /users/{email} {
+      allow read: if isStaff() || emailMatches(email);
+
+      allow create: if (
+        emailMatches(email) &&
+        emailMatches(request.resource.data.get('email', email)) &&
+        request.resource.data.get('role', 'customer') == 'customer' &&
+        request.resource.data.get('rol', 'customer') == 'customer' &&
+        request.resource.data.get('col', 'customer') == 'customer' &&
+        !('creditLimit' in request.resource.data)
+      ) || (
+        // السماح للمدير/مساعد المدير/المحاسب بتهيئة السقف الائتماني للعميل
+        isManagerOrAccountant() &&
+        request.resource.data.keys().hasOnly(['creditLimit']) &&
+        request.resource.data.creditLimit is number &&
+        request.resource.data.creditLimit >= 0
+      );
+
+      allow update: if isAdmin() || (
+        emailMatches(email) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'rol', 'col', 'email', 'creditLimit'])
+      ) || (
+        // السماح للمدير/مساعد المدير/المحاسب فقط بتعديل السقف الائتماني
+        isManagerOrAccountant() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['creditLimit']) &&
+        request.resource.data.creditLimit is number &&
+        request.resource.data.creditLimit >= 0
+      );
+
       allow delete: if isAdmin();
     }
 
-    // 7. Support Chat & Threads (owner or staff)
-    match /chats/{msgId} {
-      allow read: if isStaff()
-        || (isSignedIn() && resource.data.userEmail != null && resource.data.userEmail.lower() == emailLower());
-      allow create: if isStaff()
-        || (isSignedIn() && request.resource.data.userEmail != null && request.resource.data.userEmail.lower() == emailLower());
+    // طلبات حذف الحساب داخل التطبيق (متطلب أساسي لسياسة Google Play Data Safety)
+    match /account_deletion_requests/{reqId} {
+      allow read: if isAdmin() || emailMatches(resource.data.userEmail);
+      allow create: if isSignedIn() &&
+        emailMatches(request.resource.data.userEmail) &&
+        request.resource.data.get('status', 'pending') == 'pending';
       allow update, delete: if isAdmin();
-    }
-    match /chat_threads/{threadId} {
-      allow read: if isStaff()
-        || (isSignedIn() && (threadId == request.auth.token.email || threadId.lower() == emailLower()));
-      allow create, update: if isStaff()
-        || (isSignedIn() && (threadId == request.auth.token.email || threadId.lower() == emailLower()));
-      allow delete: if isAdmin();
     }
 
-    // 8. Export RFQs, Samples, Ratings, Price Alerts, Vehicles, Weighbridge, Notifications, Deletion Requests
-    match /rfq_orders/{id} {
-      allow read: if isStaff()
-        || (isSignedIn() && resource.data.userEmail != null && resource.data.userEmail.lower() == emailLower());
-      allow create: if true;
-      allow update, delete: if isStaff();
-    }
-    match /order_ratings/{id} {
-      allow read: if isStaff()
-        || (isSignedIn() && resource.data.userEmail != null && resource.data.userEmail.lower() == emailLower());
-      allow create: if isSignedIn();
-      allow update, delete: if isAdmin();
-    }
-    match /price_alerts/{id} {
-      allow read, create, delete: if isStaff()
-        || (isSignedIn() && (resource == null || resource.data.userEmail.lower() == emailLower()));
-    }
-    match /vehicles/{id} {
-      allow read: if isDriver() || isStaff();
-      allow update: if isDriver() || isStaff();
-      allow create, delete: if isManagerOrAccountant();
-    }
-    match /weighbridge_tickets/{id} {
-      allow read: if isDriver() || isStaff();
-      allow create: if isDriver() || isStaff();
-      allow update, delete: if isAdmin();
-    }
-    match /notifications/{id} {
+    // ============================================================
+    // 6. المنتجات والأقسام والبورصة وشهادات الجودة (تطبيق العمدة)
+    // ============================================================
+    match /products/{productId} {
       allow read: if true;
       allow write: if isStaff();
     }
-    match /account_deletion_requests/{id} {
-      allow read: if isAdmin() || (isSignedIn() && resource.data.userEmail.lower() == emailLower());
-      allow create: if isSignedIn() && request.resource.data.userEmail.lower() == emailLower();
+
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
+
+    match /market_prices/{priceId} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
+
+    match /quality_certs/{certId} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
+
+    // ============================================================
+    // 7. بوابة التصدير الدولي B2B وطلبات العينات
+    // ============================================================
+    match /rfq_orders/{rfqId} {
+      allow create: if isValidString(request.resource.data.companyName, 2, 200) &&
+        isValidString(request.resource.data.phone, 6, 30) &&
+        (
+          (request.resource.data.quantity is number && request.resource.data.quantity > 0 && request.resource.data.quantity <= 1000000) ||
+          isValidString(request.resource.data.quantity, 1, 100)
+        );
+      allow read: if isStaff() || emailMatches(resource.data.get('userEmail', ''));
+      allow update: if isStaff();
+      allow delete: if isAdmin();
+    }
+
+    match /export_settings/{settingId} {
+      allow read: if true;
+      allow write: if isManagerOrAccountant();
+    }
+
+    match /export_specs/{specId} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
+
+    match /export_docs/{docId} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
+
+    // ============================================================
+    // 8. الأسطول والسيارات والإشعارات
+    // ============================================================
+    match /vehicles/{vehicleId} {
+      allow read: if isStaff() || (isDriver() && emailMatches(resource.data.driver));
+
+      allow update: if isStaff() || (
+        isDriver() &&
+        emailMatches(resource.data.driver) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lat', 'lng', 'gpsUpdatedAt']) &&
+        request.resource.data.lat is number && request.resource.data.lat >= -90 && request.resource.data.lat <= 90 &&
+        request.resource.data.lng is number && request.resource.data.lng >= -180 && request.resource.data.lng <= 180
+      );
+
+      allow create, delete: if isManagerOrAccountant();
+    }
+
+    match /notifications/{notifId} {
+      allow read: if isSignedIn();
+      allow write: if isStaff();
+    }
+
+    // ============================================================
+    // 9. مجموعات منظومة GITI والمحتوى والنماذج (محفوظة بالكامل)
+    // ============================================================
+    match /app_inquiries/{inquiryId} {
+      allow create: if request.resource.data.keys().size() <= 12;
+      allow read, update, delete: if isStaff();
+    }
+
+    match /site_metrics/{metricId} {
+      allow read: if true;
+      allow create, delete: if isAdmin();
+      allow update: if isStaff() || (
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['visits', 'views', 'count'])
+      );
+    }
+
+    match /drivers/{driverId} {
+      allow read: if isSignedIn();
+      allow write: if isStaff();
+    }
+
+    match /rewards/{rewardId} {
+      allow read: if isSignedIn();
+      allow write: if isStaff();
+    }
+
+    match /branches/{branchId} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
+
+    match /articles/{articleId} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
+
+    match /article_comments/{commentId} {
+      allow read: if true;
+      allow create: if isSignedIn() &&
+        request.resource.data.uid == request.auth.uid &&
+        isValidString(request.resource.data.text, 1, 2000) &&
+        request.resource.data.keys().size() <= 10;
+      allow update, delete: if isStaff();
+    }
+
+    match /contact_messages/{messageId} {
+      allow create: if request.resource.data.keys().size() <= 12;
+      allow read, update, delete: if isStaff();
+    }
+
+    match /forum_registrations/{regId} {
+      allow create: if request.resource.data.keys().size() <= 15;
+      allow read, update, delete: if isStaff();
+    }
+
+    // ============================================================
+    // 10. مجموعات النواة الاحترافية والإضافات (omda-pro & omda-addons)
+    // ============================================================
+    match /order_ratings/{ratingId} {
+      allow read: if isStaff() || emailMatches(resource.data.userEmail);
+      allow create: if isSignedIn() &&
+        emailMatches(request.resource.data.userEmail) &&
+        request.resource.data.stars is number &&
+        request.resource.data.stars >= 1 &&
+        request.resource.data.stars <= 5;
       allow update, delete: if isAdmin();
+    }
+
+    match /weighbridge_tickets/{ticketId} {
+      allow read, create: if isStaff() || isDriver();
+      allow update, delete: if isAdmin();
+    }
+
+    match /price_alerts/{alertId} {
+      allow read, delete: if isStaff() || emailMatches(resource.data.userEmail);
+      allow create: if isSignedIn() &&
+        emailMatches(request.resource.data.userEmail) &&
+        request.resource.data.targetPrice is number &&
+        request.resource.data.targetPrice > 0;
+    }
+
+    match /coupons/{couponId} {
+      allow read: if isSignedIn();
+      allow write: if isManagerOrAccountant();
+    }
+
+    // ============================================================
+    // 11. نظام إدارة المحتوى الديناميكي (GITI CMS Engine)
+    // ============================================================
+    match /cms_pages/{pageId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /cms_elements/{elementId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /cms_settings/{settingId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // ============================================================
+    // 12. حظر شامل لأي مسار غير معرّف (Defense in Depth)
+    // ============================================================
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

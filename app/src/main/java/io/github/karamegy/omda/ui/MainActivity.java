@@ -507,6 +507,18 @@ public class MainActivity extends AppCompatActivity {
         if (tv == null) return;
         tv.setTextColor(active ? activeColor : dimColor);
         tv.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
+        if (tv.getParent() instanceof LinearLayout) {
+            LinearLayout parent = (LinearLayout) tv.getParent();
+            parent.setBackgroundResource(active ? R.drawable.bg_gold_pill : 0);
+            int padV = UiKit.dp(this, 4);
+            parent.setPadding(0, padV, 0, padV);
+            for (int i = 0; i < parent.getChildCount(); i++) {
+                View c = parent.getChildAt(i);
+                if (c instanceof android.widget.ImageView) {
+                    ((android.widget.ImageView) c).setColorFilter(active ? activeColor : dimColor);
+                }
+            }
+        }
     }
 
     public void refreshCartBadge() {

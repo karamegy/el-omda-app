@@ -44,9 +44,10 @@ public class StoreFragment extends Fragment {
     private static final String ARG_CAT = "cat";
     private SwipeRefreshLayout swipeRefresh;
     private RecyclerView rvChips, rvProducts;
-    private View skeletonLoader, featuredCarouselCard, btnQuickExportHub;
-    private ImageView ivCarouselThumb;
-    private TextView tvCarouselName, tvCarouselPrice, tvProductsCount, tvEmptyProducts;
+    private View skeletonLoader, featuredCarouselCard, btnQuickExportHub, bentoExportHub;
+    private ImageView ivCarouselThumb, ivHeroContainer;
+    private TextView tvCarouselName, tvCarouselPrice, tvProductsCount, tvEmptyProducts, tvHeroMetricCatalog;
+    private android.animation.ObjectAnimator heroFloatAnim;
 
     private CategoryChipAdapter chipAdapter;
     private ProductAdapter productAdapter;
@@ -81,16 +82,41 @@ public class StoreFragment extends Fragment {
         skeletonLoader = v.findViewById(R.id.skeletonLoader);
         featuredCarouselCard = v.findViewById(R.id.featuredCarouselCard);
         ivCarouselThumb = v.findViewById(R.id.ivCarouselThumb);
+        ivHeroContainer = v.findViewById(R.id.ivHeroContainer);
         tvCarouselName = v.findViewById(R.id.tvCarouselName);
         tvCarouselPrice = v.findViewById(R.id.tvCarouselPrice);
         tvProductsCount = v.findViewById(R.id.tvProductsCount);
         tvEmptyProducts = v.findViewById(R.id.tvEmptyProducts);
+        tvHeroMetricCatalog = v.findViewById(R.id.tvHeroMetricCatalog);
         btnQuickExportHub = v.findViewById(R.id.btnQuickExportHub);
+        bentoExportHub = v.findViewById(R.id.bentoExportHub);
 
         v.findViewById(R.id.btnQuickBulkOrder).setOnClickListener(x -> openBulkOrderGridDialog());
         btnQuickExportHub.setOnClickListener(x -> {
             if (getActivity() instanceof MainActivity) ((MainActivity) getActivity()).navigateTo(MainActivity.SEC_EXPORT);
         });
+
+        View bentoLocal = v.findViewById(R.id.bentoLocalWholesale);
+        if (bentoLocal != null) bentoLocal.setOnClickListener(x -> openBulkOrderGridDialog());
+        if (bentoExportHub != null) bentoExportHub.setOnClickListener(x -> {
+            if (getActivity() instanceof MainActivity) ((MainActivity) getActivity()).navigateTo(MainActivity.SEC_EXPORT);
+        });
+        View bentoMarket = v.findViewById(R.id.bentoMarketPrices);
+        if (bentoMarket != null) bentoMarket.setOnClickListener(x -> {
+            if (getActivity() instanceof MainActivity) ((MainActivity) getActivity()).navigateTo(MainActivity.SEC_MARKET);
+        });
+        View bentoQuality = v.findViewById(R.id.bentoQualityDocs);
+        if (bentoQuality != null) bentoQuality.setOnClickListener(x -> {
+            if (getActivity() instanceof MainActivity) ((MainActivity) getActivity()).navigateTo(MainActivity.SEC_QUALITY);
+        });
+
+        if (ivHeroContainer != null) {
+            heroFloatAnim = android.animation.ObjectAnimator.ofFloat(ivHeroContainer, "translationY", 0f, -UiKit.dp(requireContext(), 4), 0f);
+            heroFloatAnim.setDuration(4200);
+            heroFloatAnim.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+            heroFloatAnim.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+            heroFloatAnim.start();
+        }
         syncExportBannerVisibility();
 
         chipAdapter = new CategoryChipAdapter(catId -> {
@@ -132,9 +158,9 @@ public class StoreFragment extends Fragment {
     }
 
     public void syncExportBannerVisibility() {
-        if (btnQuickExportHub != null) {
-            btnQuickExportHub.setVisibility(FirebaseRepo.exportSettings.enabled ? View.VISIBLE : View.GONE);
-        }
+        int vis = FirebaseRepo.exportSettings.enabled ? View.VISIBLE : View.GONE;
+        if (btnQuickExportHub != null) btnQuickExportHub.setVisibility(vis);
+        if (bentoExportHub != null) bentoExportHub.setVisibility(vis);
     }
 
     private void syncFromCloud(boolean userTriggered) {
@@ -191,6 +217,9 @@ public class StoreFragment extends Fragment {
         }
         productAdapter.submitList(filtered);
         tvProductsCount.setText(filtered.size() + " " + I18n.t("منتج", "items"));
+        if (tvHeroMetricCatalog != null) {
+            tvHeroMetricCatalog.setText(allProducts.size() + " " + I18n.t("صنف", "SKUs"));
+        }
         tvEmptyProducts.setText(I18n.t("لا توجد منتجات مطابقة لخيارات البحث الحالية.", "No products match your filter."));
         tvEmptyProducts.setVisibility(filtered.isEmpty() ? View.VISIBLE : View.GONE);
     }
@@ -224,17 +253,24 @@ public class StoreFragment extends Fragment {
     @Override
     public void onDestroyView() {
         carouselHandler.removeCallbacks(carouselTick);
+        if (heroFloatAnim != null) {
+            heroFloatAnim.cancel();
+            heroFloatAnim = null;
+        }
         swipeRefresh = null;
         rvChips = null;
         rvProducts = null;
         skeletonLoader = null;
         featuredCarouselCard = null;
         btnQuickExportHub = null;
+        bentoExportHub = null;
         ivCarouselThumb = null;
+        ivHeroContainer = null;
         tvCarouselName = null;
         tvCarouselPrice = null;
         tvProductsCount = null;
         tvEmptyProducts = null;
+        tvHeroMetricCatalog = null;
         super.onDestroyView();
     }
 
